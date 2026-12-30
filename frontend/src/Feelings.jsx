@@ -8,12 +8,12 @@ export function mergeFeelings(values, draft) {
   return [...values, name];
 }
 
-export function Feelings({ values, draft, setDraft, setValues, suggestions }) {
+export function Feelings({ values, draft, setDraft, setValues, suggestions, defaults = moods }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const seen = new Set(values.map(value => value.toLowerCase()));
-  const options = [...moods, ...suggestions].filter(value => {
+  const options = [...defaults, ...suggestions].filter(value => {
     const key = value.toLowerCase();
     if (seen.has(key) || !key.includes(draft.toLowerCase().trim())) return false;
     seen.add(key);
@@ -50,7 +50,8 @@ export function Feelings({ values, draft, setDraft, setValues, suggestions }) {
         }}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Escape') {
+          if (event.key === 'Escape' && open) {
+            event.preventDefault();
             setOpen(false);
             setActive(-1);
           } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

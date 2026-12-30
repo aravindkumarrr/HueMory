@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PageHeader } from './components';
 import { api } from './api';
 
 export function Recovery({ token, resetting, onBack, onReset }) {
@@ -7,7 +8,7 @@ export function Recovery({ token, resetting, onBack, onReset }) {
   const [error, setError] = useState('');
   return <section className="auth">
     <div className="auth-content">
-      <h1>{resetting ? 'Choose a new password' : 'Forgot your password?'}</h1>
+      <PageHeader title={resetting ? 'Choose a new password' : 'Forgot your password?'} />
       {resetting && !token ? <p className="error">Open the reset link from your email.</p> : <form className="form-fields"
         onSubmit={async event => {
           event.preventDefault();

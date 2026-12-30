@@ -22,6 +22,7 @@ export async function api(path, { method = 'GET', data, signal, paginated = fals
     body: data ? (isImage ? data : JSON.stringify(data)) : undefined,
   });
   if (!response.ok) {
+    if (response.status === 423 && !quiet) window.dispatchEvent(new Event('huemory:journal-locked'));
     if (response.status === 401 && !quiet && path !== '/login') window.dispatchEvent(new Event('huemory:session-expired'));
     const error = await response.json().catch(() => ({}));
     const detail = typeof error.detail === 'string' ? error.detail : error.detail?.[0]?.msg;

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
-import { JournalDate, PaletteStrip } from './components';
+import { JournalDate, PageHeader, PaletteStrip } from './components';
 
-export function Graph({ photos, seed, inspect }) {
+export function Related({ photos, seed, inspect }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const fallback = photos.find(photo => !photo.private_memory);
@@ -21,7 +21,7 @@ export function Graph({ photos, seed, inspect }) {
   const data = result?.id === id && result?.kind === kind ? result.data : null;
   const lookup = new Map(photos.map(photo => [photo.id, photo]));
   return <section>
-    <div className="title-row"><h1>More like this</h1></div>
+    <PageHeader title="More like this" />
     {data && <h2>{data.seed.title}</h2>}
     {error ? <p role="alert" className="error">{error}</p>
       : !activeSeed || (data && !data.matches.length) ? <p className="muted">No related palettes.</p>

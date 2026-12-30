@@ -1,14 +1,25 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { Children, useEffect, useId, useRef, useState } from 'react';
 import { Icon, IconButton } from './icons';
+import { useMenu } from './useMenu';
 
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+export function PageHeader({ title, back, children, headingRef, className = '' }) {
+  useEffect(() => {
+    document.title = title + ' | HueMory';
+    return () => { document.title = 'HueMory'; };
+  }, [title]);
+  return <div className={'page-heading title-row ' + className}>
+    {back}<h1 ref={headingRef} tabIndex={-1}>{title}</h1>{children}
+  </div>;
+}
 
 export function JournalDate({ value }) {
   return <time dateTime={value}>{shortDate.format(new Date(value))}</time>;
 }
 
-export function Disclosure({ icon, title, description, children, open, onToggle }) {
-  return <details className="disclosure" open={open} onToggle={onToggle}>
+export function Disclosure({ icon, title, description, children, open, onToggle, className = '' }) {
+  return <details className={'disclosure ' + className} open={open} onToggle={onToggle}>
     <summary>
       {icon && <span className="disclosure-icon"><Icon name={icon} /></span>}
       <span className="disclosure-label"><strong>{title}</strong>{description && <small>{description}</small>}</span>
@@ -18,11 +29,59 @@ export function Disclosure({ icon, title, description, children, open, onToggle 
   </details>;
 }
 
-export function SelectField({ label, children, ...props }) {
+export function SelectField({ label, children, value, onChange, disabled }) {
   const id = useId();
+  const trigger = useRef(null);
+  const menu = useRef(null);
+  const [open, setOpen] = useState(false);
+  const options = Children.toArray(children).map(child => ({
+    label: child.props.children, value: String(child.props.value ?? child.props.children),
+    disabled: Boolean(child.props.disabled),
+  }));
+  const selected = options.find(option => option.value === String(value));
+  useMenu(open, trigger, menu, () => setOpen(false), 175);
+  useEffect(() => {
+    if (open) {
+      const buttons = [...menu.current.querySelectorAll('button:not(:disabled)')];
+      (buttons.find(button => button.getAttribute('aria-selected') === 'true') || buttons[0])?.focus();
+    }
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
   return <div className="select-field">
-    <label htmlFor={id}>{label}</label>
-    <span><select id={id} {...props}>{children}</select><Icon name="down" /></span>
+    <label id={id + '-label'} htmlFor={id}>{label}</label>
+    <button className="select-trigger" ref={trigger} id={id} type="button" disabled={disabled}
+      aria-labelledby={id + '-label ' + id + '-value'} aria-haspopup="listbox" aria-expanded={open} aria-controls={id + '-options'}
+      onClick={() => setOpen(!open)} onKeyDown={event => {
+        if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setOpen(true); }
+      }}>
+      <span id={id + '-value'}>{selected?.label || 'Choose an option'}</span><Icon name="down" />
+    </button>
+    <div popover="manual" ref={menu} id={id + '-options'} role="listbox" aria-labelledby={id + '-label'}
+      className="select-menu themed-menu" onBlur={event => {
+        if (event.relatedTarget && !menu.current.contains(event.relatedTarget) && event.relatedTarget !== trigger.current) setOpen(false);
+      }} onKeyDown={event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return; }
+        const items = [...menu.current.querySelectorAll('button:not(:disabled)')];
+        const current = items.indexOf(document.activeElement);
+        const next = { ArrowDown: current + 1, ArrowUp: current - 1, Home: 0, End: items.length - 1 }[event.key];
+        if (next !== undefined) {
+          event.preventDefault();
+          items[Math.max(0, Math.min(next, items.length - 1))]?.focus();
+        } else if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.altKey) {
+          const matches = [...items.slice(current + 1), ...items.slice(0, current + 1)];
+          matches.find(item => item.textContent.trim().toLowerCase().startsWith(event.key.toLowerCase()))?.focus();
+        }
+      }}>
+      {options.map(option => <button key={option.value} type="button" role="option" disabled={option.disabled}
+        aria-selected={option === selected} tabIndex={-1} onClick={() => {
+          onChange?.({ target: { value: option.value } }); close();
+        }}><span>{option.label}</span>{option === selected && <Icon name="check" />}</button>)}
+    </div>
   </div>;
 }
 
@@ -35,7 +94,7 @@ export function EmptyState({ icon, title, children, action, onAction }) {
   </div>;
 }
 
-export function ConfirmDialog({ title, description, cancel, busy, children, className = '' }) {
+export function ConfirmDialog({ title, description, cancel, busy, children, className = '', preview }) {
   const id = useId();
   const dialog = useRef(null);
   useEffect(() => {
@@ -50,18 +109,20 @@ export function ConfirmDialog({ title, description, cancel, busy, children, clas
   }, []);
   return <dialog ref={dialog} className={'confirm-dialog ' + className} aria-labelledby={id} aria-describedby={id + '-description'}
     onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}>
+    {preview}
     <h2 id={id}>{title}</h2>
     <p id={id + '-description'}>{description}</p>
     {children}
   </dialog>;
 }
 
-export function PaletteStrip({ colors, className = '' }) {
+export function PaletteStrip({ colors, names, className = '' }) {
   return (
     <div className={'palette-strip ' + className} role="img" aria-label={colors.map(
-      color => color.hex + ' ' + formatShare(color.share),
+      color => (names?.[color.hex] || color.name || 'Color') + ', ' +
+        new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(color.share),
     ).join(', ')}>
-      {colors.map((color, index) => <span key={index}
+      {colors.map((color, index) => <span key={index} title={color.hex}
         style={{ backgroundColor: color.hex, flexGrow: color.share }} />)}
     </div>
   );
@@ -109,8 +170,8 @@ export function HexList({ colors, names, selected, onSelect, onRemove, onMove })
   </>;
 }
 
-export function Checks({ legend, values, selected, onChange }) {
-  return <fieldset className="checks"><legend>{legend}</legend>
+export function Checks({ legend, values, selected, onChange, disabled }) {
+  return <fieldset className="checks" disabled={disabled}><legend>{legend}</legend>
     <div>{values.map(({ value, label }) => <label key={value}>
       <input type="checkbox" checked={selected.includes(value)} onChange={event => {
         onChange(event.target.checked ? [...selected, value] : selected.filter(item => item !== value));

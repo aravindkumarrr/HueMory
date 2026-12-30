@@ -4,7 +4,7 @@ import numpy as np
 from sqlalchemy import func, select
 
 from .colors import hex_lab, rgb_hex
-from .db import AccentPreference, Photo
+from .db import AccentPreference, Photo, PhotoDetails
 from .groups import grouped_areas
 
 DEFAULT_ACCENT = "#B03020"
@@ -60,12 +60,16 @@ def refresh_accent(db, user_id, *, reset=False):
     if reset:
         preference.locked = False
         preference.group_id = None
-    count = db.scalar(select(func.count(Photo.id)).where(Photo.user_id == user_id))
+    count = db.scalar(select(func.count(Photo.id)).where(Photo.user_id == user_id,
+        ~Photo.details.has(PhotoDetails.deleted_at.is_not(None))))
     if count < 5:
         preference.hex = DEFAULT_ACCENT
         preference.group_id = None
         return preference
     areas, groups = grouped_areas(db, user_id)
+    active_ids = set(db.scalars(select(Photo.id).where(Photo.user_id == user_id,
+        ~Photo.details.has(PhotoDetails.deleted_at.is_not(None)))))
+    areas = {identifier: shares for identifier, shares in areas.items() if identifier in active_ids}
     chromatic = {key for key, group in groups.items() if np.linalg.norm(hex_lab([group.hex])[0, 1:]) >= 15}
     frequency = Counter(group for photo in areas.values() for group, share in photo.items()
                         if share >= 0.05 and group in chromatic)

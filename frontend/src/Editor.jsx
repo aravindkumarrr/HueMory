@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, cropImage, encodeImage, observations } from './api';
-import { Checks, Disclosure, HexList, PaletteStrip, SelectField } from './components';
+import { ColorPicker, DatePicker } from './Pickers';
+import { PageHeader, Checks, Disclosure, HexList, PaletteStrip, SelectField } from './components';
 import { Feelings, mergeFeelings } from './Feelings';
 import { Icon, IconButton } from './icons';
 import { FeelingChips } from './QuickDrop';
@@ -194,7 +195,6 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
   const [feelingDraft, setFeelingDraft] = useState('');
   const [entryAt, setEntryAt] = useState(photo ? localDateInput(photo.entry_at || photo.created_at) : '');
   const [ready, setReady] = useState(false);
-  const [manualColor, setManualColor] = useState('#B03020');
   const [colorsOpen, setColorsOpen] = useState(false);
   const originalUrl = useImageUrl(original);
   const cropUrl = useImageUrl(cropped);
@@ -315,6 +315,7 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
       const { title, note, category, caught, collection_ids, colors } = form;
       const feelings = mergeFeelings(form.moods, feelingDraft);
       const data = { title: title.trim(), note, category, moods: feelings, caught, collection_ids,
+        description: form.description || '', context: form.context || {},
         colors: colors.map(({ hex, share }) => ({ hex, share })),
         tags: tagList };
       if (entryAt) {
@@ -391,10 +392,10 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
   if (!ready) return <p role="status">Opening editor…</p>;
 
   return <section className="editor">
-    <div className="title-row"><IconButton icon="back" label="Go back" onClick={cancel} disabled={busy} />
-      <h1 tabIndex={-1} ref={heading}>{photo ? 'Edit palette' : 'New palette'}</h1>
+    <PageHeader title={photo ? 'Edit palette' : 'New palette'} headingRef={heading}
+      back={<IconButton icon="back" label="Go back" onClick={cancel} disabled={busy} />}>
       {!photo && step === 'details' && <button className="link" type="button" disabled={busy} onClick={startOver}>Start over</button>}
-    </div>
+    </PageHeader>
     {error && <p ref={errorMessage} tabIndex={-1} className="error" role="alert">{error}</p>}
     {step === 'upload' && <div className="upload-section">
       <span className="empty-icon"><Icon name="image" /></span>
@@ -440,8 +441,28 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
               <label>Category<input value={form.category} maxLength={60} placeholder="Interiors"
                 onChange={event => change('category', event.target.value)} /></label>
             </div>
-            <label>Entry date<input type="datetime-local" value={entryAt}
-              onChange={event => { setEntryAt(event.target.value); markDirty(); }} /></label>
+            {hasImage && <label>Photo description <small className="optional">Optional</small>
+              <textarea rows={2} maxLength={1000} value={form.description || ''}
+                onChange={event => change('description', event.target.value)} /></label>}
+            {form.colors.length > 0 && <SelectField label="Regenerate title from a subject color" value=""
+              onChange={event => {
+                const color = form.colors.find(swatch => swatch.hex === event.target.value);
+                if (!color) return;
+                const name = photo?.color_names?.[color.hex] || color.name || color.hex;
+                change('title', (form.moods[0] ? form.moods[0] + ' · ' + name : name[0].toUpperCase() + name.slice(1)));
+              }}>
+              <option value="">Choose the color that best describes the subject</option>
+              {form.colors.map(color => <option key={color.hex} value={color.hex}>{photo?.color_names?.[color.hex] || color.name || color.hex}</option>)}
+            </SelectField>}
+            <Disclosure icon="info" title="Photo context">
+              <div className="form-fields">{[
+                ['location', 'Location', 120], ['weather', 'Weather', 80], ['time_of_day', 'Time of day', 80], ['device', 'Device', 100],
+              ].map(([key, label, size]) => <label key={key}>{label}<input value={form.context?.[key] || ''} maxLength={size}
+                onChange={event => change('context', { ...form.context, [key]: event.target.value })} /></label>)}
+              <label><input type="checkbox" checked={Boolean(form.context?.include_in_backup)}
+                onChange={event => change('context', { ...form.context, include_in_backup: event.target.checked })} /> Include this context in backups</label></div>
+            </Disclosure>
+            <DatePicker value={entryAt} onChange={value => { setEntryAt(value); markDirty(); }} />
             <div><label htmlFor="palette-tags">Tags</label>
               <input id="palette-tags" ref={tagsField} value={tags} maxLength={1220} placeholder="linen, afternoon"
               aria-describedby={tagError ? 'tag-error' : 'tag-hint'} aria-invalid={tagError ? true : undefined}
@@ -492,9 +513,7 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
         {hasImage && <p className="muted" id="sample-instructions">{selected === null
           ? 'Select a swatch to replace its color with a point from the photo.'
           : 'Tap a point on the photo, or use the arrow keys and Enter to sample.'}</p>}
-        {!hasImage && selected !== null && <div className="actions"><label>Swatch color<input type="color" value={manualColor}
-          onChange={event => setManualColor(event.target.value)} /></label>
-          <button type="button" onClick={() => sampled(manualColor.toUpperCase())}>Use color</button></div>}
+        {selected !== null && <ColorPicker label="Swatch color" value={form.colors[selected]?.hex || '#B03020'} onChange={sampled} />}
         <HexList colors={form.colors} names={photo?.color_names} selected={selected} onRemove={removeSwatch} onMove={moveSwatch}
           onSelect={(index, from) => { swatch.current = from; setSelected(selected === index ? null : index); }} />
         </Disclosure>

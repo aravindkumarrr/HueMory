@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { ConfirmDialog } from './components';
+import { flushSync } from 'react-dom';
+import { Commands } from './Commands';
+import { Recap } from './Recap';
+import { Favorites, Trash } from './JournalTools';
+import { PageHeader } from './components';
+import { ColorGraph } from './ColorGraph';
+import { UnlockJournal } from './JournalLock';
+import { accentColors } from './palette';
 import { Editor } from './Editor';
-import { Graph } from './Graph';
-import { IconButton } from './icons';
+import { Related } from './Graph';
+import { Icon } from './icons';
 import { Intro } from './Intro';
 import { Collections, Detail, groupFeelings, Journal } from './Journal';
 import { Profile } from './Profile';
@@ -14,7 +21,17 @@ import { QuickDrop, SaySheet } from './QuickDrop';
 
 const publicViews = new Set(['welcome', 'login', 'signup', 'forgot-password', 'reset-password']);
 
+function NavAction({ icon, label, className = '', children, ...props }) {
+  return <span className="nav-action">
+    <button type="button" className={'icon-button ' + className} aria-label={label} {...props}>
+      {children || <Icon name={icon} />}
+    </button>
+    <span className="nav-reveal" aria-hidden="true">{label}</span>
+  </span>;
+}
+
 export function App({ Auth }) {
+  const [offline, setOffline] = useState(false);
   const [account, setAccount] = useState(undefined);
   const [collections, setCollections] = useState([]);
   const [photos, setPhotos] = useState([]);
@@ -24,13 +41,22 @@ export function App({ Auth }) {
   const [notice, setNotice] = useState('');
   const [sheet, setSheet] = useState(null);
   const [hidden, setHidden] = useState(false);
+  const [moreNav, setMoreNav] = useState(false);
+  const [commands, setCommands] = useState(false);
+  const lockChannel = useRef(null);
   const [search, setSearch] = useState({ q: '', color: '', family: '', showColor: false, all: true });
   const [tint, setTint] = useState('#D3B796');
   const [theme, setTheme] = useState(() => localStorage.getItem('huemory-theme') ||
     (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  const themeTransition = useRef(null);
   const dirty = useRef(false);
   const { route, go, back, from } = useRoutes(dirty);
   const main = useRef(null);
+  const searchCache = useRef(null);
+  const listLimits = useRef({});
+  const collectionView = useRef({});
+  const pageScroll = useRef({});
+  const restoreScroll = useRef(null);
   const requested = useRef(null);
   const previous = useRef(route.path);
   const pendingFocus = useRef(false);
@@ -41,21 +67,36 @@ export function App({ Auth }) {
   const suggestions = groupFeelings(photos).filter(item => item.id).map(item => item.name);
 
   useEffect(() => {
-    api('/me', { quiet: true }).then(setAccount).catch(failure => {
-      if (failure.status !== 401) setError(failure.message);
-      setAccount(null);
-    });
+    function loadSession() {
+      api('/me', { quiet: true }).then(user => {
+        setOffline(false); setHidden(user.controls?.journal_locked); setAccount(user);
+      }).catch(failure => {
+        if (!navigator.onLine && localStorage.getItem('huemory-offline-owner')) setOffline(true);
+        else if (failure.status !== 401) setError(failure.message);
+        setAccount(null);
+      });
+    }
+    loadSession();
+    window.addEventListener('online', loadSession);
+    return () => window.removeEventListener('online', loadSession);
   }, []);
 
   useEffect(() => {
-    if (account === undefined) return;
+    if (account?.id) {
+      if (account.controls?.pin_set) localStorage.removeItem('huemory-offline-owner');
+      else localStorage.setItem('huemory-offline-owner', account.id);
+    }
+  }, [account?.id, account?.controls?.pin_set]);
+
+  useEffect(() => {
+    if (account === undefined || offline) return;
     if (!authenticated && !publicViews.has(view)) {
       requested.current = route.path;
       go('/login', { replace: true, force: true });
     } else if (authenticated && publicViews.has(view) && view !== 'reset-password') {
       go('/journal', { replace: true });
     }
-  }, [account, route.path]);
+  }, [account, route.path, offline]);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -71,6 +112,41 @@ export function App({ Auth }) {
 
   useEffect(() => {
     if (!authenticated) return;
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('huemory-journal-gate') : null;
+    lockChannel.current = channel;
+    const locked = () => { setHidden(true); setPhoto(null); setPhotos([]); setCollections([]); setSheet(null); setCommands(false); searchCache.current = null; };
+    const sync = () => api('/me').then(user => { if (user.controls?.journal_locked) locked(); else setHidden(false); }).catch(() => {});
+    window.addEventListener('huemory:journal-locked', locked);
+    window.addEventListener('focus', sync);
+    if (channel) channel.onmessage = sync;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 5000);
+    return () => {
+      channel?.close();
+      lockChannel.current = null;
+      clearInterval(timer);
+      window.removeEventListener('huemory:journal-locked', locked);
+      window.removeEventListener('focus', sync);
+    };
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated || hidden || !account.controls?.idle_minutes) return;
+    let last = 0;
+    const activity = () => {
+      if (Date.now() - last < 10000) return;
+      last = Date.now();
+      api('/profile/pin/activity', { method: 'POST' }).catch(() => {});
+    };
+    window.addEventListener('pointerdown', activity);
+    window.addEventListener('keydown', activity);
+    return () => {
+      window.removeEventListener('pointerdown', activity);
+      window.removeEventListener('keydown', activity);
+    };
+  }, [authenticated, hidden, account?.controls?.idle_minutes]);
+
+  useEffect(() => {
+    if (!authenticated || hidden) return;
     const controller = new AbortController();
     setLoading(true);
     Promise.all([
@@ -83,22 +159,23 @@ export function App({ Auth }) {
       if (failure.name !== 'AbortError' && failure.status !== 401) setError(failure.message);
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [authenticated]);
+  }, [authenticated, hidden]);
 
   useEffect(() => {
-    if (!authenticated || route.section !== 'palette' || !route.id) return;
+    if (!authenticated || hidden || route.section !== 'palette' || !route.id) return;
     const controller = new AbortController();
     api('/photos/' + encodeURIComponent(route.id), { signal: controller.signal }).then(setPhoto).catch(failure => {
       if (failure.name !== 'AbortError' && failure.status !== 401) setError(failure.message);
     });
     return () => controller.abort();
-  }, [authenticated, route.section, route.id]);
+  }, [authenticated, hidden, route.section, route.id]);
 
   useEffect(() => {
     if (route.path !== previous.current) {
       previous.current = route.path;
+      setMoreNav(false);
       pendingFocus.current = true;
-      window.scrollTo(0, 0);
+      restoreScroll.current = pageScroll.current[route.path] || 0;
       setSheet(null);
     }
     if (!pendingFocus.current || account === undefined || (authenticated && loading)) return;
@@ -107,16 +184,67 @@ export function App({ Auth }) {
     pendingFocus.current = false;
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
+    if (restoreScroll.current !== null) {
+      window.scrollTo(0, restoreScroll.current);
+      restoreScroll.current = null;
+    }
   }, [route.path, account, loading, activePhoto]);
+
+  useEffect(() => {
+    if (!authenticated || hidden) return;
+    const shortcut = event => {
+      if (event.altKey && event.shiftKey && event.code === 'KeyK' && !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        setCommands(true);
+      }
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [authenticated, hidden]);
 
   function navigate(path, options) {
     if (go(path, options)) { setError(''); setSheet(null); }
   }
 
-  function switchTheme() {
+  function switchTheme(event) {
+    if (themeTransition.current) return;
     const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    localStorage.setItem('huemory-theme', next);
+    const apply = () => {
+      setTheme(next);
+      localStorage.setItem('huemory-theme', next);
+    };
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      apply();
+      return;
+    }
+    const button = event.currentTarget.getBoundingClientRect();
+    const x = button.left + button.width / 2;
+    const y = button.top + button.height / 2;
+    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    const transition = document.startViewTransition(() => flushSync(apply));
+    themeTransition.current = transition;
+    transition.ready.then(() => document.documentElement.animate({
+      clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`],
+    }, { duration: 620, easing: 'ease-in-out', pseudoElement: '::view-transition-new(root)' })).catch(() => {});
+    transition.finished.catch(() => {}).finally(() => { themeTransition.current = null; });
+  }
+
+  async function lock() {
+    if (!account.controls?.pin_set) {
+      navigate('/profile?lock=setup');
+      return;
+    }
+    try {
+      await api('/profile/pin/lock', { method: 'POST' });
+      window.dispatchEvent(new Event('huemory:journal-locked'));
+      lockChannel.current?.postMessage('locked');
+    } catch (failure) { if (failure.status !== 423) setError(failure.message); }
+  }
+
+  function unlock() {
+    setHidden(false);
+    if (account) api('/me').then(setAccount).catch(() => {});
+    lockChannel.current?.postMessage('unlocked');
   }
 
   async function saveCollection(name, id = null) {
@@ -141,18 +269,29 @@ export function App({ Auth }) {
       ? { ...item, collection_ids: [...item.collection_ids, id] } : item));
   }
 
+  function reloadJournal() {
+    searchCache.current = null;
+    Promise.all([api('/collections'), api('/photos/index')])
+      .then(([boards, entries]) => { setCollections(boards); setPhotos(entries); })
+      .catch(failure => { if (![401, 423].includes(failure.status)) setError(failure.message); });
+    updateAccent();
+  }
+
   function openPhoto(item) {
+    pageScroll.current[route.path] = window.scrollY;
     navigate('/palette/' + item.id);
+    api('/photos/' + item.id + '/viewed', { method: 'POST' }).catch(() => {});
   }
 
   function explore(seed) {
-    navigate('/graph' + (seed ? '?' + new URLSearchParams({ [seed.kind]: seed.id }) : ''));
+    navigate('/related' + (seed ? '?' + new URLSearchParams({ [seed.kind]: seed.id }) : ''));
   }
 
   function signedIn(user) {
     const destination = requested.current || '/journal';
     requested.current = null;
     setAccount(user);
+    setHidden(Boolean(user.controls?.journal_locked));
     setNotice('');
     setLoading(true);
     navigate(destination, { replace: true, force: true });
@@ -160,12 +299,17 @@ export function App({ Auth }) {
 
   function clearAccount() {
     setAccount(null);
+    localStorage.removeItem('huemory-offline-owner');
     setPhoto(null);
     setCollections([]);
     setPhotos([]);
     setSheet(null);
     setHidden(false);
     setSearch({ q: '', color: '', family: '', showColor: false, all: true });
+    searchCache.current = null;
+    listLimits.current = {};
+    collectionView.current = {};
+    pageScroll.current = {};
     setError('');
   }
 
@@ -231,8 +375,13 @@ export function App({ Auth }) {
 
   const seed = route.params.has('photo') ? { kind: 'photo', id: route.params.get('photo') }
     : route.params.has('mood') ? { kind: 'mood', id: route.params.get('mood') } : null;
-  return <div className={'app-shell' + (landing ? ' landing' : '') + (hidden ? ' journal-hidden' : '')} data-theme={theme}
-    style={{ '--accent': account?.accent?.hex || '#B03020', '--landing-tint': tint }}>
+  const accent = accentColors(account?.accent?.hex || '#B03020', theme === 'dark');
+  const covered = hidden && authenticated;
+  useEffect(() => {
+    document.documentElement.style.setProperty('--accent', accent.color);
+  }, [accent.color]);
+  return <div className={'app-shell' + (landing ? ' landing' : '') + (covered ? ' journal-hidden' : '')} data-theme={theme}
+    style={{ '--accent': accent.color, '--accent-hover': accent.hover, '--accent-ink': accent.foreground, '--landing-tint': tint }}>
     <a className="skip-link" href="#main-content" onClick={event => {
       event.preventDefault();
       main.current?.focus();
@@ -241,23 +390,30 @@ export function App({ Auth }) {
       <button className="wordmark" onClick={() => navigate(account ? '/journal' : '/')}>HueMory</button>
       <nav className="icon-nav" aria-label="Main navigation">
         {account ? <>
-          <IconButton icon="journal" label="Journal" text aria-current={view === 'journal' ? 'page' : undefined} onClick={() => navigate('/journal')} />
-          <IconButton icon="boards" label="Collections" text aria-current={view === 'collections' ? 'page' : undefined} onClick={() => navigate('/collections')} />
-          <IconButton icon="user" label="Profile" text aria-current={view === 'profile' ? 'page' : undefined} onClick={() => navigate('/profile')} />
-          <IconButton icon="plus" className="primary" label="New palette" text aria-current={view === 'new' ? 'page' : undefined} onClick={() => navigate('/new')} />
-          <IconButton icon="lock" label="Hide journal" onClick={() => setHidden(true)} />
+          <NavAction icon="journal" label="Journal" aria-current={view === 'journal' ? 'page' : undefined} onClick={() => navigate('/journal')} />
+          <NavAction icon="boards" label="Collections" aria-current={view === 'collections' ? 'page' : undefined} onClick={() => navigate('/collections')} />
+          <NavAction icon="graph" label="Color graph" aria-current={view === 'graph' && !seed ? 'page' : undefined} onClick={() => navigate('/graph')} />
+          <NavAction icon="calendar" label="Timeline" aria-current={view === 'timeline' ? 'page' : undefined} onClick={() => navigate('/timeline')} />
+          <NavAction icon="user" label="Profile" aria-current={view === 'profile' ? 'page' : undefined} onClick={() => navigate('/profile')} />
+          <NavAction icon="plus" className="primary" label="New palette" aria-current={view === 'new' ? 'page' : undefined} onClick={() => navigate('/new')} />
+          <NavAction icon="lock" label="Lock journal" onClick={lock} />
         </> : account === null && <>
-          <IconButton icon="login" label="Log in" text onClick={() => navigate('/login')} />
-          <IconButton icon="addUser" label="Sign up" text className="primary" onClick={() => navigate('/signup')} />
+          <NavAction icon="login" label="Log in" onClick={() => navigate('/login')} />
+          <NavAction icon="addUser" label="Sign up" className="primary" onClick={() => navigate('/signup')} />
         </>}
-        <IconButton className="theme-toggle" icon={theme === 'dark' ? 'sun' : 'moon'}
-          label={theme === 'dark' ? 'Use light mode' : 'Use dark mode'} onClick={switchTheme} />
+        <NavAction className="theme-toggle" onClick={switchTheme}
+          label={theme === 'dark' ? 'Use light mode' : 'Use dark mode'}>
+          <span className="theme-current"><Icon name={theme === 'dark' ? 'moon' : 'sun'} /></span>
+          <span className="theme-next"><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></span>
+        </NavAction>
       </nav>
     </div></header>
     <main id="main-content" className="shell" ref={main} tabIndex={-1}>
       {notice && <p className="status" role="status">{notice}</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      {account === undefined || (account && loading) ? <p className="muted" role="status">Opening HueMory…</p>
+      {covered ? null : offline ? <section><PageHeader title="Offline quick drop" />
+        <QuickDrop photos={[]} owner={localStorage.getItem('huemory-offline-owner')} offlineOnly added={() => {}} />
+      </section> : account === undefined || (account && loading) ? <p className="muted" role="status">Opening HueMory…</p>
         : view === 'forgot-password' || view === 'reset-password' ? <Recovery key={view} token={route.params.get('token')}
           resetting={view === 'reset-password'} onBack={() => navigate('/login')} onReset={() => {
             clearAccount();
@@ -269,16 +425,29 @@ export function App({ Auth }) {
             setMode={mode => navigate(mode === 'welcome' ? '/' : '/' + mode)} signedIn={signedIn} />) : <>
           {view === 'journal' && <Journal photos={photos} selected={route.params.get('feeling')}
             choose={feeling => navigate(feeling === null ? '/journal' : '/journal?' + new URLSearchParams({ feeling }))}
-            open={openPhoto} explore={explore} timeline={() => navigate('/timeline')}
-            searchState={search} setSearchState={setSearch}
-            quick={<QuickDrop photos={photos} added={dropped} say={say} />} />}
+            open={openPhoto} explore={explore} accent={accent.color}
+            searchState={search} setSearchState={setSearch} searchCache={searchCache} collections={collections} limits={listLimits} navigate={navigate} changed={reloadJournal}
+            quick={<QuickDrop photos={photos} added={dropped} say={say} owner={account.id} />} />}
+          {view === 'recaps' && <Recap photos={photos} collections={collections} open={openPhoto} />}
+          {view === 'favorites' && <Favorites photos={photos} open={openPhoto} />}
+          {view === 'trash' && <Trash restored={reloadJournal} back={() => back('/journal')} />}
           {view === 'timeline' && <Timeline photos={photos} open={openPhoto} />}
           {view === 'collections' && <Collections key={route.id || 'all'} collections={collections} photos={photos} selected={route.id || null}
             choose={id => navigate(id ? '/collections/' + id : '/collections')} open={openPhoto} save={saveCollection}
-            remove={removeCollection} addToCollection={addToCollection} />}
-          {view === 'graph' && <Graph photos={photos} seed={seed} setSeed={explore} add={() => navigate('/new')}
+            remove={removeCollection} addToCollection={addToCollection} limits={listLimits} collectionView={collectionView}
+            customize={async (id, data) => {
+              const result = await api('/collections/' + id + '/customize', { method: 'PATCH', data });
+              setCollections(items => items.map(item => item.id === id ? result : item));
+            }} />}
+          {view === 'graph' && !seed && <ColorGraph photos={photos} inspect={id => openPhoto({ id })} />}
+          {(view === 'related' || (view === 'graph' && seed)) && <Related photos={photos} seed={seed}
             inspect={id => openPhoto({ id })} />}
-          {view === 'profile' && <Profile account={account} update={setAccount} signedOut={signedOut} />}
+          {view === 'profile' && <Profile account={account} update={setAccount} signedOut={signedOut}
+            lockRequested={route.params.get('lock') === 'setup'} restored={() => {
+              listLimits.current = {};
+              pageScroll.current = {};
+              reloadJournal();
+            }} />}
           {(view === 'new' || (view === 'edit' && activePhoto)) && <Editor key={route.path} photo={activePhoto}
             collections={collections} addCollection={saveCollection} suggestions={suggestions} done={saved}
             draftKey={account.email + ':' + (activePhoto?.id || 'new')}
@@ -288,18 +457,32 @@ export function App({ Auth }) {
             say={focus => say(activePhoto, focus)} updated={updateEntry}
             back={() => back('/journal')} edit={() => navigate('/palette/' + route.id + '/edit')} removed={removed} explore={explore} />}
           {(view === 'detail' || view === 'edit') && !activePhoto && !error &&
-            (route.id ? <p role="status">Opening palette…</p> : <h1>Palette not found</h1>)}
-          {!['journal', 'timeline', 'collections', 'graph', 'profile', 'new', 'edit', 'detail'].includes(view)
-            && !publicViews.has(view) && <h1>Page not found</h1>}
+            (route.id ? <p role="status">Opening palette…</p> : <PageHeader title="Palette not found" />)}
+          {!['journal', 'timeline', 'collections', 'favorites', 'trash', 'recaps', 'graph', 'related', 'profile', 'new', 'edit', 'detail'].includes(view)
+            && !publicViews.has(view) && <PageHeader title="Page not found" />}
         </>}
     </main>
-    {sheet && !hidden && <SaySheet key={sheet.item.id} entry={sheet.item} pinned={account?.journal?.pinned || []}
+    {account && !covered && <nav className="mobile-nav" aria-label="Mobile journal navigation">
+      <button type="button" aria-current={view === 'journal' ? 'page' : undefined} onClick={() => navigate('/journal')}><Icon name="journal" />Journal</button>
+      <button type="button" aria-current={view === 'collections' ? 'page' : undefined} onClick={() => navigate('/collections')}><Icon name="boards" />Collections</button>
+      <button type="button" className="primary" onClick={() => navigate('/new')}><Icon name="plus" />Add</button>
+      <button type="button" aria-current={view === 'timeline' ? 'page' : undefined} onClick={() => navigate('/timeline')}><Icon name="calendar" />Timeline</button>
+      <button type="button" aria-expanded={moreNav} onClick={() => setMoreNav(!moreNav)}><Icon name="list" />More</button>
+      {moreNav && <div className="mobile-more">
+        <button type="button" onClick={() => navigate('/graph')}><Icon name="graph" />Color graph</button>
+        <button type="button" onClick={() => navigate('/profile')}><Icon name="user" />Profile</button>
+        <button type="button" onClick={lock}><Icon name="lock" />Lock journal</button>
+        <button type="button" onClick={switchTheme}><Icon name={theme === 'dark' ? 'sun' : 'moon'} />Change theme</button>
+      </div>}
+    </nav>}
+    {commands && !covered && <Commands close={() => setCommands(false)} navigate={navigate} collections={collections}
+      search={() => { navigate('/journal'); setSearch(current => ({ ...current, active: true })); }}
+      download={() => { const link = document.createElement('a'); link.href = '/api/journal/export'; link.download = 'huemory-journal.zip'; link.click(); }} />}
+    {sheet && !covered && <SaySheet key={sheet.item.id} entry={sheet.item} pinned={account?.journal?.pinned || []}
       focus={sheet.focus} collections={collections} updated={updateEntry}
+      controls={account?.controls} updateControls={next => setAccount(current => current ? { ...current, controls: next.controls } : current)}
       undo={sheet.undo ? undoDrop : null} dismiss={() => setSheet(null)}
       more={() => navigate('/palette/' + sheet.item.id + '/edit')} />}
-    {hidden && <ConfirmDialog title="Journal hidden" description="Your journal is covered on this screen."
-      cancel={() => setHidden(false)}>
-      <button type="button" className="primary" data-dialog-focus onClick={() => setHidden(false)}>Show journal</button>
-    </ConfirmDialog>}
+    {covered && <UnlockJournal unlock={unlock} signOut={signedOut} />}
   </div>;
 }

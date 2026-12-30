@@ -2,8 +2,10 @@ import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/newsreader/wght.css';
 import '@fontsource-variable/public-sans';
+import { PageHeader } from './components';
 import { api } from './api';
 import { App } from './App';
+import { SampleCarousel } from './Intro';
 import { IconButton } from './icons';
 import './style.css';
 
@@ -15,9 +17,8 @@ function Auth({ mode, setMode, signedIn }) {
   const password = useRef(null);
   return <section className="auth">
     <div className="auth-content">
-    <div className="title-row"><IconButton icon="back" label="Back to HueMory" onClick={() => setMode('welcome')} />
-    </div>
-    <h1>{signup ? 'Create your journal' : 'Log in'}</h1>
+    <PageHeader title={signup ? 'Create your journal' : 'Log in'}
+      back={<IconButton icon="back" label="Back to HueMory" onClick={() => setMode('welcome')} />} />
     <form className="form-fields" onSubmit={async event => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
@@ -54,8 +55,11 @@ function Auth({ mode, setMode, signedIn }) {
       {!signup && <button type="button" className="link left-align" onClick={() => setMode('forgot-password')}>Forgot password?</button>}
     </form>
     </div>
-    <img className="auth-image" src="/late-light.jpg" alt="" width="1200" height="800" />
+    <SampleCarousel />
   </section>;
 }
 
 createRoot(document.getElementById('root')).render(<App Auth={Auth} />);
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

@@ -33,6 +33,7 @@ const shapes = {
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h.01m4 0h.01m4 0h.01"/></>,
   sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></>,
   moon: <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.6 8.6 0 1 0 11 11Z"/>,
+  sparkle: <><path d="M12 2v4m0 12v4M2 12h4m12 0h4m-5.8-4.2L18 6m-12 12 1.8-1.8M6 6l1.8 1.8m8.4 8.4L18 18"/></>,
   download: <path d="M12 4v11m-4-4 4 4 4-4M4 16v4h16v-4"/>,
 };
 

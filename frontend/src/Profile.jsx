@@ -1,9 +1,18 @@
 import { useState } from 'react';
 import { api } from './api';
-import { Checks, ConfirmDialog, SelectField } from './components';
+import { HoldButton } from './HoldButton';
+import { BackupRestore } from './BackupRestore';
+import { ColorPicker } from './Pickers';
+import { Checks, ConfirmDialog, PageHeader, SelectField } from './components';
 import { Icon, IconButton } from './icons';
 
-export function Profile({ account, update, signedOut }) {
+import { PinSettings } from './JournalLock';
+
+export function Profile({ account, update, signedOut, lockRequested, restored }) {
+  const backupKey = 'huemory-backup:' + account.email;
+  const [lastBackup, setLastBackup] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(backupKey)); } catch { return null; }
+  });
   const [edit, setEdit] = useState(false);
   const [remove, setRemove] = useState(false);
   const [email, setEmail] = useState(account.email);
@@ -36,14 +45,15 @@ export function Profile({ account, update, signedOut }) {
 
   const needsPassword = account.email !== email.trim().toLowerCase() || changePassword;
   return <section className="profile">
-    <div className="title-row"><h1>Profile</h1>
+    <PageHeader title="Profile">
       <div className="heading-actions">
         <IconButton icon="logout" text label="Log out" disabled={busy} onClick={() => run(async () => {
           await api('/logout', { method: 'POST' });
           signedOut();
         })} />
       </div>
-    </div>
+    </PageHeader>
+    <div className="profile-grid profile-pair">
     <section className="profile-section">
       <div className="panel-heading"><h2>Quick Drop settings</h2></div>
       <form className="form-fields" onSubmit={event => {
@@ -67,7 +77,24 @@ export function Profile({ account, update, signedOut }) {
         <button className="primary" type="submit" disabled={busy}>Save Quick Drop settings</button>
       </form>
     </section>
-    <div className="profile-grid">
+    <section className="profile-section">
+      <div className="panel-heading"><h2>Personal accent</h2></div>
+      <div className="accent-preview" aria-hidden="true" />
+      <div className="accent-row">
+        <code>{account.accent.hex}</code> <small>· {account.accent.locked ? 'Locked' : 'Automatic'}</small>
+      </div>
+      <p className="muted">The automatic accent starts adapting after five palettes.</p>
+      <ColorPicker label="Choose a custom accent" value={account.accent.hex}
+        onChange={hex => run(async () => update(await api('/profile/accent', { method: 'PATCH', data: { action: 'custom', hex } })))} />
+        <div className="actions accent-actions">
+          <IconButton icon="lock" text label="Lock current accent" disabled={busy || account.accent.locked}
+            onClick={() => run(async () => update(await api('/profile/accent', { method: 'PATCH', data: { action: 'lock' } })))} />
+          <IconButton icon="reset" text label="Reset to automatic accent" disabled={busy}
+            onClick={() => run(async () => update(await api('/profile/accent', { method: 'PATCH', data: { action: 'reset' } })))} />
+        </div>
+    </section>
+    </div>
+    <div className="profile-grid profile-pair">
     <section className="profile-section">
       <div className="panel-heading"><h2>Account</h2>
         {!edit && <IconButton icon="edit" text label="Edit profile" onClick={startEdit} disabled={busy} />}
@@ -102,36 +129,33 @@ export function Profile({ account, update, signedOut }) {
         <div><dt>Email</dt><dd>{account.email}</dd></div>
       </dl>}
     </section>
-    <section className="profile-section">
-      <div className="panel-heading"><h2>Personal accent</h2></div>
-      <div className="accent-preview" aria-hidden="true" />
-      <div className="accent-row">
-        <code>{account.accent.hex}</code> <small>· {account.accent.locked ? 'Locked' : 'Automatic'}</small>
-      </div>
-      <p className="muted">The automatic accent starts adapting after five palettes.</p>
-        <div className="actions accent-actions">
-          <IconButton icon="lock" text label="Lock current accent" disabled={busy || account.accent.locked}
-            onClick={() => run(async () => update(await api('/profile/accent', { method: 'PATCH', data: { action: 'lock' } })))} />
-          <IconButton icon="reset" text label="Reset to automatic accent" disabled={busy}
-            onClick={() => run(async () => update(await api('/profile/accent', { method: 'PATCH', data: { action: 'reset' } })))} />
-        </div>
-    </section>
+    <PinSettings configured={account.controls?.pin_set} minutes={account.controls?.idle_minutes} requested={lockRequested} update={update} />
     </div>
-    <section className="profile-danger">
-      <div className="title-row"><h2>Journal backup</h2>
+    <section className="profile-section profile-backup">
+      <div className="panel-heading"><h2>Journal backup</h2></div>
+      <p>Export or restore your photos, palette details, and collections.</p>
+      <div className="actions backup-buttons">
         <IconButton icon="download" text label="Download journal backup" disabled={busy} onClick={() => run(async () => {
-          await api('/me');
+          const response = await fetch('/api/journal/export');
+          if (!response.ok) throw new Error('Backup could not be downloaded.');
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
           const link = document.createElement('a');
-          link.href = '/api/journal/export';
+          link.href = url;
           link.download = 'huemory-journal.zip';
           link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          const info = { at: new Date().toISOString(), size: blob.size };
+          localStorage.setItem(backupKey, JSON.stringify(info));
+          setLastBackup(info);
         })} />
+        <BackupRestore restored={restored} />
       </div>
-      <p>Export your photos, palette details, and collections as a ZIP archive.</p>
+      {lastBackup && <p>Last downloaded {new Date(lastBackup.at).toLocaleString()} · {(lastBackup.size / (1024 * 1024)).toFixed(2)} MB</p>}
     </section>
     <section className="profile-danger">
       <div className="title-row"><h2>Account deletion</h2>
-        <IconButton icon="trash" text label="Delete account" disabled={busy} onClick={() => {
+        <IconButton icon="trash" text className="delete-account-trigger" label="Delete account" disabled={busy} onClick={() => {
           setPassword('');
           setEdit(false);
           setError('');
@@ -139,24 +163,21 @@ export function Profile({ account, update, signedOut }) {
         }} />
       </div>
       {remove && <ConfirmDialog title="Delete your account?"
-        description="Deleting your account permanently removes your palettes, photos, and collections."
+        description="Enter your password, then hold the confirmation for seven seconds. Releasing early cancels the hold."
         busy={busy} cancel={() => { setRemove(false); setPassword(''); setError(''); }}>
-      <form className="form-fields" onSubmit={event => {
-        event.preventDefault();
-        run(async () => {
-          await api('/profile', { method: 'DELETE', data: { current_password: password } });
-          signedOut();
-        });
-      }}>
+      <div className="form-fields">
         <label>Confirm with your current password<input type="password" autoComplete="current-password"
           required maxLength={128} value={password} onChange={event => setPassword(event.target.value)} /></label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button data-dialog-focus className="secondary" type="button" disabled={busy}
             onClick={() => { setRemove(false); setPassword(''); setError(''); }}>Cancel</button>
-          <button className="destructive" type="submit" disabled={busy}>{busy ? 'Deleting…' : 'Delete my account'}</button>
+          <HoldButton disabled={busy || !password} onConfirm={() => run(async () => {
+            await api('/profile', { method: 'DELETE', data: { current_password: password } });
+            signedOut();
+          })} />
         </div>
-      </form></ConfirmDialog>}
+      </div></ConfirmDialog>}
     </section>
     {error && !remove && <p className="error" role="alert">{error}</p>}
     <p className={message ? 'status' : 'sr-only'} role="status">{message}</p>

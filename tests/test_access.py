@@ -75,6 +75,124 @@ def test_session_is_private_and_logout_revokes_token(clients):
     assert first.post("/api/login", json=credentials("one")).status_code == 200
 
 
+def test_journal_pin_checks_current_pin_throttles_and_is_account_scoped(clients):
+    first, second, _ = clients
+    pin_url = "/api/profile/pin"
+    verify_url = pin_url + "/verify"
+    assert first.patch(pin_url, json={"new_pin": "1234"}).status_code == 401
+    signup(first, "pin-owner")
+    signup(second, "pin-other")
+    assert first.patch(pin_url, json={"new_pin": "abc"}).status_code == 422
+    controls = first.patch(pin_url, json={"new_pin": "1234"}).json()["controls"]
+    assert controls == {"pin_set": True, "journal_locked": False, "idle_minutes": 0, "pinned_feelings": [], "hidden_feelings": []}
+    assert second.post(verify_url, json={"pin": "1234"}).status_code == 409
+    assert first.patch(pin_url, json={"new_pin": "5678"}).status_code == 403
+    assert first.patch(pin_url, json={"current_pin": "1234", "new_pin": "5678"}).status_code == 200
+    assert first.post(verify_url, json={"pin": "5678"}).status_code == 204
+    for _ in range(5):
+        assert first.post(verify_url, json={"pin": "0000"}).status_code == 403
+    assert first.post(verify_url, json={"pin": "5678"}).status_code == 429
+    assert first.patch(pin_url, json={"current_pin": "5678"}).status_code == 429
+    second.patch(pin_url, json={"new_pin": "4321"})
+    removed = second.patch(pin_url, json={"current_pin": "4321"}).json()
+    assert removed["controls"]["pin_set"] is False
+
+
+def test_lock_invalidates_journal_access_in_another_session(clients):
+    first, second, _ = clients
+    signup(first, "locked")
+    entry = save(first)
+    first.patch("/api/profile/pin", json={"new_pin": "4321"})
+    assert not second.post("/api/login", json=credentials("locked")).json()["controls"]["journal_locked"]
+    assert second.get(entry["image_url"]).status_code == 200
+    assert first.post("/api/profile/pin/lock").status_code == 204
+    for url in ("/api/photos/index", "/api/collections", entry["image_url"], "/api/journal/export"):
+        assert second.get(url).status_code == 423
+    assert second.post("/api/profile/pin/verify", json={"pin": "4321"}).status_code == 204
+    assert second.get(entry["image_url"]).status_code == 200
+    assert second.post("/api/profile/pin/lock").status_code == 204
+    assert second.get("/api/photos/index").status_code == 423
+    assert first.get("/api/me").json()["controls"]["journal_locked"]
+    recover = {"password": credentials("locked")["password"], "new_pin": "5432"}
+    assert first.post("/api/profile/pin/recover", json=recover).status_code == 204
+    assert first.get("/api/photos/index").status_code == 200
+    assert second.post("/api/profile/pin/verify", json={"pin": "4321"}).status_code == 403
+    assert second.post("/api/profile/pin/verify", json={"pin": "5432"}).status_code == 204
+
+
+def test_backup_restore_preview_merge_replace_and_validation(clients):
+    first, second, _ = clients
+    signup(first, "backup-source")
+    signup(second, "backup-target")
+    collection = first.post("/api/collections", json={"name": "Backup studies"}).json()
+    original = save(first, collection["id"])
+    target_entry = save(second)
+    archive = first.get("/api/journal/export").content
+    endpoint = "/api/journal/restore"
+    preview = second.post(endpoint, content=archive).json()
+    assert (preview["photos"], preview["palettes"], preview["collections"], preview["duplicates"]) == (1, 1, 1, 0)
+    assert second.get("/api/photos/index").json()[0]["id"] == target_entry["id"]
+    assert second.post(endpoint + "?mode=merge", content=archive).json()["restored"] == 1
+    assert second.post(endpoint + "?mode=merge", content=archive).json()["skipped_duplicates"] == 1
+    assert second.post(endpoint + "?mode=replace", content=archive).status_code == 422
+    assert second.post(endpoint + "?mode=replace&confirmation=REPLACE", content=b"invalid").status_code == 422
+    assert len(second.get("/api/photos/index").json()) == 2
+    replaced = second.post(endpoint + "?mode=replace&confirmation=REPLACE", content=archive)
+    assert replaced.status_code == 200, replaced.text
+    [restored] = second.get("/api/photos").json()
+    for key in ("entry_at", "created_at", "title", "note", "moods", "tags", "colors"):
+        assert restored[key] == original[key]
+    assert restored["collection_ids"] == [second.get("/api/collections").json()[0]["id"]]
+    assert second.get(restored["image_url"]).status_code == 200
+    assert first.get(original["image_url"]).status_code == 200
+
+
+def test_trash_favorites_history_and_duplicate_receipts(clients):
+    first, second, _ = clients
+    signup(first, "recovery-journal")
+    signup(second, "outsider-journal")
+    photo = save(first)
+    path = "/api/photos/" + photo["id"]
+    assert first.post(path + "/manage", json={"action": "favorite"}).json()["favorite"]
+    renamed = {**palette(), "title": "What I saw", "note": "New note", "description": "Light on a red wall"}
+    assert first.patch(path, json=renamed).json()["description"] == renamed["description"]
+    [revision] = first.get(path + "/history").json()
+    assert revision["fields"]["title"] == photo["title"]
+    assert second.get(path + "/history").status_code == 404
+    assert first.post(path + "/history/" + revision["id"]).json()["title"] == photo["title"]
+    assert first.patch(path + "/privacy", json={"forget": "now"}).status_code == 200
+    assert all(not row["fields"]["note"] for row in first.get(path + "/history").json())
+    assert first.post(path + "/manage", json={"action": "trash"}).status_code == 200
+    assert first.get(path).status_code == 404
+    assert first.get(photo["image_url"]).status_code == 404
+    assert first.get("/api/photos/trash").json()[0]["id"] == photo["id"]
+    assert second.get("/api/photos/trash").json() == []
+    assert first.post(path + "/manage", json={"action": "restore"}).status_code == 200
+    assert first.get(path).json()["favorite"]
+
+    upload = "/api/photos/drop"
+    known = {"X-Drop-Id": "a" * 36}
+    different = {"X-Drop-Id": "b" * 36}
+    assert first.post(upload, headers=known, content=sample_image()).status_code == 409
+    kept = first.post(upload, headers={**known, "X-Allow-Duplicate": "true"}, content=sample_image()).json()
+    assert first.post(upload, headers=known, content=sample_image()).json()["id"] == kept["id"]
+    assert first.post(upload, headers=different, content=sample_image()).status_code == 409
+
+
+def test_feeling_preferences_are_independent_of_saved_feelings(clients):
+    first, second, _ = clients
+    signup(first, "feeling-owner")
+    signup(second, "feeling-other")
+    photo = save(first)
+    settings = first.patch("/api/profile/feelings", json={
+        "hidden_feelings": ["Cozy", "cozy", "Petty"], "pinned_feelings": ["Restless", "petty"],
+    }).json()["controls"]
+    assert [name.lower() for name in settings["hidden_feelings"]] == ["cozy"]
+    assert settings["pinned_feelings"] == ["Restless", "petty"]
+    assert first.get("/api/photos/" + photo["id"]).json()["moods"] == ["Cozy"]
+    assert second.get("/api/me").json()["controls"]["pinned_feelings"] == []
+
+
 def test_people_cannot_access_each_others_palettes_or_collections(clients):
     first, second, _ = clients
     signup(first, "one")

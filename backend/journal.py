@@ -51,6 +51,8 @@ def summary(photo):
     revision = f"?v={photo.entry.revision}" if photo.entry and photo.entry.revision else ""
     return {
         "id": photo.id, "title": photo.title, "moods": photo.moods,
+        "description": photo.details.description if photo.details else "",
+        "favorite": bool(photo.details and photo.details.favorite),
         "collection_ids": [item.id for item in photo.collections],
         "colors": [{"hex": color.hex, "share": color.share} for color in photo.colors],
         "color_names": {color.hex: color_name(color.hex) for color in photo.colors},
@@ -80,6 +82,16 @@ def index_photo(db, photo):
 
 def automatic_title(db, photo, data):
     main = max(data.colors, key=lambda swatch: swatch.share)
+    # A sufficiently large chromatic accent can be more descriptive than a neutral background.
+    dominant = hex_lab([main.hex])[0]
+    if (dominant[1] ** 2 + dominant[2] ** 2) ** .5 < 10:
+        candidates = []
+        for swatch, lab in zip(data.colors, hex_lab([color.hex for color in data.colors])):
+            chroma = (lab[1] ** 2 + lab[2] ** 2) ** .5
+            if swatch.share >= .1 and chroma >= 22:
+                candidates.append((swatch.share * chroma, swatch))
+        if candidates:
+            main = max(candidates, key=lambda item: item[0])[1]
     name = color_name(main.hex.upper())
     base = f"{data.moods[0]} · {name}" if data.moods else name.capitalize()
     existing = set(db.scalars(select(Photo.title).where(
