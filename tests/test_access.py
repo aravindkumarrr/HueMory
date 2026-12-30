@@ -10,7 +10,7 @@ from PIL import Image
 from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
-from backend.db import ColorGroup, PasswordReset, PhotoSearch
+from backend.db import ColorGroup, JournalEntry, LoginSession, PasswordReset, PhotoSearch, now
 from backend.main import COOKIE, create_app
 
 WRITE = {"X-HueMory-Request": "1"}
@@ -289,3 +289,61 @@ def test_password_recovery_is_generic_expires_and_revokes_sessions(tmp_path):
         assert user.get("/api/me").status_code == 401
         assert anonymous.post("/api/reset-password", json=data).status_code == 422
         assert anonymous.post("/api/login", json={"email": email, "password": password}).status_code == 200
+
+
+def test_quick_drop_keeps_capture_date_and_preferences(clients):
+    first, _, _ = clients
+    signup(first, "one")
+    settings = {"after_photo": "editor", "pinned": ["tags", "title"]}
+    assert first.patch("/api/profile/journal", json=settings).json()["journal"] == settings
+    source = BytesIO()
+    exif = Image.Exif()
+    exif[36867] = "2022:12:18 10:20:30"
+    Image.new("RGB", (100, 80), "#B03020").save(source, format="JPEG", exif=exif)
+    result = first.post("/api/photos/drop", content=source.getvalue())
+    assert result.status_code == 201, result.text
+    photo = result.json()
+    assert photo["entry_at"] == "2022-12-18T10:20:30+00:00"
+    assert photo["created_at"] != photo["entry_at"]
+    assert not Image.open(BytesIO(first.get(photo["image_url"]).content)).getexif()
+    second = first.post("/api/photos/drop", content=source.getvalue(), headers={
+        "X-Capture-Date": "2020-05-07T08:00:00+05:30",
+    }).json()
+    assert first.get("/api/photos/index").json()[1]["id"] == second["id"]
+
+
+def test_color_entries_export_and_private_memories_are_excluded(clients):
+    first, _, _ = clients
+    signup(first, "one")
+    source = save(first)
+    color = first.post("/api/photos", json={**palette(), "title": "Color only", "note": "let go of this"}).json()
+    assert color["image_url"] is None and color["thumbnail_url"] is None
+    assert first.get(f"/api/photos/{color['id']}/image").status_code == 404
+    assert any(item["id"] == color["id"] for item in first.get("/api/graph", params={"photo": source["id"]}).json()["matches"])
+    url = f"/api/photos/{color['id']}/privacy"
+    saved = first.patch(url, json={"private_memory": True, "forget": "now"}).json()
+    assert saved["note"] == "" and saved["private_memory"]
+    assert first.get("/api/photos?q=let+go+of+this").json() == []
+    assert first.get("/api/graph", params={"photo": source["id"]}).json()["matches"] == []
+    with ZipFile(BytesIO(first.get("/api/journal/export").content)) as archive:
+        entries = json.loads(archive.read("journal.json"))["palettes"]
+        assert next(item for item in entries if item["id"] == color["id"])["file"] is None
+
+
+def test_sessions_renew_and_overdue_notes_clear(tmp_path):
+    app = create_app(data_dir=tmp_path)
+    with TestClient(app, headers=WRITE) as client:
+        signup(client, "one")
+        photo = save(client)
+        url = f"/api/photos/{photo['id']}"
+        assert client.patch(url + "/privacy", json={"forget": "tomorrow"}).json()["forget_at"]
+        with Session(app.state.engine) as db:
+            db.execute(update(JournalEntry).values(forget_at=now()))
+            db.execute(update(LoginSession).values(expires=int(time.time()) + 3600))
+            db.commit()
+        response = client.get(url)
+        assert "Max-Age=1209600" in response.headers["set-cookie"]
+        assert response.json()["note"] == "" and response.json()["forget_at"] is None
+        assert client.get("/api/photos?q=Afternoon").json() == []
+        with Session(app.state.engine) as db:
+            assert db.query(LoginSession).first().expires > time.time() + 13 * 86400

@@ -34,20 +34,31 @@ def color_name(value):
     return NAMES[int(distances.argmin())]
 
 
-def date_string(photo):
-    value = photo.created_at
+def date_string(value):
     return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
 
 
+def entry_has_photo(photo):
+    return not photo.entry or photo.entry.has_photo
+
+
+def entry_date(photo):
+    return photo.entry.entry_at if photo.entry and photo.entry.entry_at else photo.created_at
+
+
 def summary(photo):
+    has_photo = entry_has_photo(photo)
+    revision = f"?v={photo.entry.revision}" if photo.entry and photo.entry.revision else ""
     return {
         "id": photo.id, "title": photo.title, "moods": photo.moods,
         "collection_ids": [item.id for item in photo.collections],
         "colors": [{"hex": color.hex, "share": color.share} for color in photo.colors],
         "color_names": {color.hex: color_name(color.hex) for color in photo.colors},
-        "created_at": date_string(photo),
-        "image_url": f"/api/photos/{photo.id}/image",
-        "thumbnail_url": f"/api/photos/{photo.id}/thumbnail",
+        "created_at": date_string(photo.created_at),
+        "entry_at": date_string(entry_date(photo)),
+        "private_memory": bool(photo.entry and photo.entry.private_memory),
+        "image_url": f"/api/photos/{photo.id}/image{revision}" if has_photo else None,
+        "thumbnail_url": f"/api/photos/{photo.id}/thumbnail{revision}" if has_photo else None,
     }
 
 
@@ -76,7 +87,7 @@ def automatic_title(db, photo, data):
     )))
     if base not in existing:
         return base
-    dated = f"{base} · {photo.created_at:%Y-%m-%d}"
+    dated = f"{base} · {entry_date(photo):%Y-%m-%d}"
     candidate, suffix = dated, 2
     while candidate in existing:
         candidate = f"{dated} ({suffix})"

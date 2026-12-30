@@ -20,6 +20,12 @@ On macOS or Linux, replace `.\.venv\Scripts\python.exe` with `.venv/bin/python` 
 
 ### Try the collector
 
+Use **Quick Drop** on the journal for instant photo saves. The Gallery picker supports multiple files. The app keeps capture dates when the photo has usable metadata, and resizes large photos in the browser. Use **Drop a color** for an entry without an image.
+
+Open **Profile → Quick Drop settings** to choose what happens after one photo and pin fields to the after-save sheet. The full editor starts with the complete photo and saves drafts in this browser. You can change the entry date in **Palette details**. A valid session renews with activity, at most once per day.
+
+Use **Don’t bring this back** to exclude an entry from related results and anniversary memories. **Let it go** clears the note and its search terms now or after 24 hours. Scheduled deletion runs while HueMory is running and catches up when it starts again. **Hide journal** covers the screen on this device. Notes and browser drafts are stored without note-level encryption.
+
 1. Add a palette and use your camera or upload a JPEG, PNG, or WebP. Drag the crop corners to resize it and move the frame by dragging inside it. The arrow keys also work when a crop control has focus.
 2. Extract colors. Select a swatch, then tap the photo to replace its hex value. On a keyboard, focus the photo, move with the arrow keys, and press Enter to sample.
 3. Save immediately or add an optional feeling or note. The feeling input accepts your own text and offers suggestions. Open **Palette details** for the title, category, tags, and observations, or **Collections** to organize the palette.
@@ -43,11 +49,11 @@ For a local journal without SMTP, run the following from the repository. The ope
 
 Use the same `HUEMORY_DATA_DIR` or `DATABASE_URL` as the running app if you override the default storage location.
 
-### Explore the graph
+### Find related palettes
 
-Select the graph icon in the header. Pick a palette or feeling as the starting point. Select another label to recenter or drag a label to rearrange the view. Switch to the list to review the same results and see why each appeared. The color dictionary shows the leading groups for each feeling.
+Choose **More like this** on a palette to open a list of related entries and why they appeared. Entries marked **Don’t bring this back** stay out of this list and anniversary memories.
 
-The graph uses direct palette and feeling similarity below 30 palettes, then personalized PageRank on photo, group, feeling, and category nodes. Links to rarer nodes have higher weight. The graph shows up to 18 related palettes from the signed-in account. The automatic accent selects from active color groups after five palettes, preserves the source hue at accessible contrast, and switches when a new group leads the current group by two photos. Profile settings let you lock it or return to automatic selection.
+The matching engine uses direct palette and feeling similarity below 30 palettes, then personalized PageRank on photo, group, feeling, and category nodes. Links to rarer nodes have higher weight. The list shows up to 18 related palettes from the signed-in account. The automatic accent selects from active color groups after five palettes, preserves the source hue at accessible contrast, and switches when a new group leads the current group by two photos. Profile settings let you lock it or return to automatic selection.
 
 ### Rebuild color groups
 

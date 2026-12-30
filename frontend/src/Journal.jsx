@@ -11,7 +11,7 @@ export function groupFeelings(photos) {
   for (const photo of photos) {
     for (const mood of photo.moods.length ? photo.moods : [null]) {
       const key = mood?.toLowerCase() || '';
-      const board = grouped.get(key) || { id: key, name: mood ?? 'No feeling yet', items: [] };
+      const board = grouped.get(key) || { id: key, name: mood ?? 'Unlabelled', items: [] };
       board.items.push(photo);
       grouped.set(key, board);
     }
@@ -27,10 +27,11 @@ export function PhotoGrid({ items, open, paged = true }) {
   const [limit, setLimit] = useState(24);
   return <><div className="photo-grid">{(paged ? items.slice(0, limit) : items).map(photo => <article key={photo.id}>
     <button className="photo-entry" onClick={() => open(photo)}>
-      <img loading="lazy" src={photo.thumbnail_url} alt="" />
+      {photo.thumbnail_url ? <img loading="lazy" src={photo.thumbnail_url} alt="" />
+        : <div aria-hidden="true" className="color-only-preview"><PaletteStrip colors={photo.colors} /></div>}
       <div aria-hidden="true"><PaletteStrip colors={photo.colors} /></div>
       <span className="entry-info"><span className="entry-title">{photo.title}</span>
-        <small><JournalDate value={photo.created_at} />{photo.moods.length ? ' · ' + photo.moods.join(' · ') : ''}</small>
+        <small><JournalDate value={photo.entry_at || photo.created_at} />{photo.moods.length ? ' · ' + photo.moods.join(' · ') : ''}</small>
       </span>
       <span className="entry-arrow"><Icon name="next" /></span>
     </button>
@@ -45,7 +46,8 @@ function BoardGrid({ items, open }) {
     const count = board.items.length + (board.items.length === 1 ? ' palette' : ' palettes');
     return <button type="button" className="board-entry" key={board.id} onClick={() => open(board.id)}>
       <div className={'board-preview board-size-' + images.length}>
-        {images.length ? images.map(photo => <img key={photo.id} src={photo.thumbnail_url} alt="" loading="lazy" />) :
+        {images.length ? images.map(photo => photo.thumbnail_url ? <img key={photo.id} src={photo.thumbnail_url} alt="" loading="lazy" />
+          : <span key={photo.id} className="board-color" style={{ backgroundColor: photo.colors[0].hex }} />) :
           <span className="muted"><Icon name="boards" /></span>}
       </div>
       <span className="entry-info"><span className="entry-title">{board.name}</span>
@@ -56,14 +58,11 @@ function BoardGrid({ items, open }) {
   })}</div>;
 }
 
-export function Journal({ photos, selected, choose, open, explore, timeline }) {
-  const [q, setQ] = useState('');
-  const [color, setColor] = useState('');
-  const [family, setFamily] = useState('');
-  const [showColor, setShowColor] = useState(false);
+export function Journal({ photos, selected, choose, open, explore, timeline, quick, searchState, setSearchState }) {
+  const { q, color, family, showColor, all } = searchState;
+  const changeSearch = (key, value) => setSearchState(current => ({ ...current, [key]: value }));
   const [matches, setMatches] = useState(null);
   const [error, setError] = useState('');
-  const [all, setAll] = useState(false);
   const [nextOffset, setNextOffset] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const filtering = Boolean(q.trim() || color || family);
@@ -116,27 +115,29 @@ export function Journal({ photos, selected, choose, open, explore, timeline }) {
       {board && <IconButton icon="back" label="Back to feelings" onClick={() => choose(null)} />}
       <h1>{board?.name || 'Your color journal'}</h1>
       <div className="heading-actions">
-        {board?.id && <IconButton icon="graph" label={'Explore ' + board.name + ' in the graph'}
+        {board?.id && <IconButton icon="list" label={'More palettes that feel ' + board.name}
           onClick={() => explore({ kind: 'mood', id: board.name })} />}
         <IconButton icon="calendar" text label="Timeline" onClick={timeline} />
       </div>
     </div>
+    {quick}
     <div className="search-tools" role="search" aria-label="Search journal">
     <div className="search-line">
       <label className="unified-search"><Icon name="search" />
         <input type="search" aria-label="Find a palette" value={q} maxLength={200}
           placeholder={board ? 'Search this feeling' : 'Search feelings, notes, or color names'}
-          onChange={event => setQ(event.target.value)} />
+          onChange={event => changeSearch('q', event.target.value)} />
       </label>
       <IconButton icon="color" label="Search by color" text aria-expanded={showColor} aria-pressed={Boolean(color || family)}
-        aria-controls={showColor ? 'journal-color-filters' : undefined} onClick={() => setShowColor(!showColor)} />
-      {filtering && <IconButton icon="close" label="Clear search" onClick={() => { setQ(''); setColor(''); setFamily(''); }} />}
+        aria-controls={showColor ? 'journal-color-filters' : undefined} onClick={() => changeSearch('showColor', !showColor)} />
+      {filtering && <IconButton icon="close" label="Clear search" onClick={() =>
+        setSearchState(current => ({ ...current, q: '', color: '', family: '' }))} />}
     </div>
     {showColor && <div className="color-filters" id="journal-color-filters">
       <label>Pick a nearby color<input type="color" value={color || '#B03020'}
-        onInput={event => setColor(event.target.value)} /></label>
-      {color && <IconButton icon="close" label="Clear picked color" onClick={() => setColor('')} />}
-      <SelectField label="Color family" value={family} onChange={event => setFamily(event.target.value)}>
+        onInput={event => changeSearch('color', event.target.value)} /></label>
+      {color && <IconButton icon="close" label="Clear picked color" onClick={() => changeSearch('color', '')} />}
+      <SelectField label="Color family" value={family} onChange={event => changeSearch('family', event.target.value)}>
         <option value="">Any family</option>{families.map(name => <option key={name} value={name}>{name}</option>)}
       </SelectField>
     </div>}
@@ -153,8 +154,8 @@ export function Journal({ photos, selected, choose, open, explore, timeline }) {
         onClick={() => setLoadingMore(true)}>{loadingMore ? 'Finding palettes…' : 'Load more matches'}</button>}
     </> : <>
       {!board && <div className="journal-tabs" aria-label="Journal layout">
-        <button aria-pressed={!all} onClick={() => setAll(false)}><Icon name="boards" /> By feeling</button>
-        <button aria-pressed={all} onClick={() => setAll(true)}><Icon name="image" /> All palettes</button>
+        <button aria-pressed={all} onClick={() => changeSearch('all', true)}><Icon name="image" /> All palettes</button>
+        <button aria-pressed={!all} onClick={() => changeSearch('all', false)}><Icon name="boards" /> By feeling</button>
       </div>}
       {board || all ? <PhotoGrid items={current} open={open} /> : <BoardGrid items={boards} open={choose} />}
       {photos.length === 0 && <EmptyState icon="journal" title="Your first palette goes here">
@@ -241,8 +242,9 @@ export function Collections({ collections, photos, selected, choose, open, save,
       <div className="collection-picker">{available.slice(0, pickerLimit).map(item => <label key={item.id}>
         <input type="checkbox" checked={picked.includes(item.id)} disabled={busy || (picked.length >= 100 && !picked.includes(item.id))}
           onChange={event => setPicked(current => event.target.checked ? [...current, item.id] : current.filter(id => id !== item.id))} />
-        <img src={item.thumbnail_url} loading="lazy" alt="" />
-        <span>{item.title}<small><JournalDate value={item.created_at} /></small></span>
+        {item.thumbnail_url ? <img src={item.thumbnail_url} loading="lazy" alt="" />
+          : <span className="picker-color" aria-hidden="true" style={{ backgroundColor: item.colors[0].hex }} />}
+        <span>{item.title}<small><JournalDate value={item.entry_at || item.created_at} /></small></span>
       </label>)}</div>
       {pickerLimit < available.length && <button type="button" onClick={() => setPickerLimit(pickerLimit + 24)}>Show more</button>}
       {error && <p className="error" role="alert">{error}</p>}
@@ -258,7 +260,7 @@ export function Collections({ collections, photos, selected, choose, open, save,
     {collection ? <>
       <PhotoGrid items={collection.items} open={open} />
       {!collection.items.length && <EmptyState icon="boards" title="This collection is empty">
-        Open a palette and choose this collection under Edit palette.
+        Use the Add palettes button above to choose entries.
       </EmptyState>}
     </> : <>
       <BoardGrid items={boards} open={choose} />
@@ -269,32 +271,44 @@ export function Collections({ collections, photos, selected, choose, open, save,
   </section>;
 }
 
-export function Detail({ photo, collections, edit, back, removed, explore }) {
+export function Detail({ photo, collections, edit, back, removed, explore, say, updated }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [exportError, setExportError] = useState('');
   const [exporting, setExporting] = useState(false);
   const names = collections.filter(item => photo.collection_ids.includes(item.id)).map(item => item.name);
-  const metadata = [
-    ['Feeling', photo.moods.join(' · ')], ['Category', photo.category], ['Tags', photo.tags.join(', ')],
-    ['What caught your eye', photo.caught.join(' · ')], ['Collections', names.join(', ')],
-  ].filter(([, value]) => value);
+  const fields = [
+    ['feeling', 'Feeling', photo.moods.join(' · ')], ['category', 'Category', photo.category], ['tags', 'Tags', photo.tags.join(', ')],
+    ['caught', 'What caught your eye', photo.caught.join(' · ')], ['collections', 'Collections', names.join(', ')],
+  ];
+  const [privacyError, setPrivacyError] = useState('');
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [privateMemory, setPrivateMemory] = useState(photo.private_memory);
+
+  async function privacy(data) {
+    if (data.private_memory !== undefined) setPrivateMemory(data.private_memory);
+    setPrivacyBusy(true);
+    setPrivacyError('');
+    try { updated(await api('/photos/' + photo.id + '/privacy', { method: 'PATCH', data })); }
+    catch (failure) { setPrivacyError(failure.message); setPrivateMemory(photo.private_memory); }
+    finally { setPrivacyBusy(false); }
+  }
   return <section className="detail">
     <div className="title-row">
       <IconButton icon="back" label="Go back" disabled={busy} onClick={back} />
       <h1>{photo.title}</h1>
       <div className="heading-actions">
-        <IconButton icon="graph" text label="More like this" disabled={busy} onClick={() => explore({ kind: 'photo', id: photo.id })} />
+        <IconButton icon="list" text label="More like this" disabled={busy} onClick={() => explore({ kind: 'photo', id: photo.id })} />
         <IconButton icon="edit" text className="primary" label="Edit palette" onClick={edit} disabled={busy} />
         <IconButton icon="trash" label="Delete palette" onClick={() => setConfirm(true)} disabled={busy} />
       </div>
     </div>
     <div className="editor-grid">
-      <div><div className="photo-mat"><img src={photo.image_url} alt={photo.title} className="detail-photo" /></div>
-        <PaletteStrip colors={photo.colors} /></div>
+      <div>{photo.image_url && <div className="photo-mat"><img src={photo.image_url} alt={photo.title} className="detail-photo" /></div>}
+        <div className={photo.image_url ? '' : 'color-only-preview'}><PaletteStrip colors={photo.colors} /></div></div>
       <div className="entry-metadata">
-        <div className="panel-heading"><h2>Palette</h2><JournalDate value={photo.created_at} /></div>
+        <div className="panel-heading"><h2>Palette</h2><JournalDate value={photo.entry_at || photo.created_at} /></div>
         <HexList colors={photo.colors} names={photo.color_names} />
         <Disclosure icon="download" title="Export palette">
           <div className="actions">
@@ -308,10 +322,29 @@ export function Detail({ photo, collections, edit, back, removed, explore }) {
           </div>
           {exportError && <p className="error" role="alert">{exportError}</p>}
         </Disclosure>
-        {photo.note && <p className="note">{photo.note}</p>}
-        {metadata.length > 0 && <dl>{metadata.map(([label, value]) =>
-          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
-        {!photo.note && !metadata.length && <p className="muted">This palette has no notes or details yet.</p>}
+        {photo.note && <><p className="note">{photo.note}</p><button type="button" className="link" onClick={() => say('note')}>Edit note</button></>}
+        <dl>{fields.filter(([, , value]) => value).map(([key, label, value]) =>
+          <div key={key}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        <div className="actions entry-add-fields">
+          {!photo.note && <button type="button" onClick={() => say('note')}>+ Note</button>}
+          {fields.filter(([, , value]) => !value).map(([key, label]) => <button key={key} type="button"
+            onClick={() => say(key)}>+ {label}</button>)}
+        </div>
+        <div className="entry-privacy">
+          <label><input type="checkbox" checked={privateMemory} disabled={privacyBusy}
+            onChange={event => privacy({ private_memory: event.target.checked })} /> Don’t bring this back</label>
+          {privacyError && <p className="error" role="alert">{privacyError}</p>}
+          {(photo.note || photo.forget_at) && <Disclosure title="Let it go" description="Keep the colors and remove the note.">
+            {photo.forget_at && <p role="status">Scheduled to clear after {new Date(photo.forget_at).toLocaleString()}.</p>}
+            <div className="actions">
+              <button type="button" disabled={privacyBusy} onClick={() => {
+                if (window.confirm('Clear this note? The palette will stay in your journal.')) privacy({ forget: 'now' });
+              }}>Clear note now</button>
+              {photo.forget_at ? <button type="button" disabled={privacyBusy} onClick={() => privacy({ forget: 'cancel' })}>Keep note</button>
+                : <button type="button" disabled={privacyBusy} onClick={() => privacy({ forget: 'tomorrow' })}>Clear after 24 hours</button>}
+            </div>
+          </Disclosure>}
+        </div>
         {confirm && <ConfirmDialog title="Delete this palette?" description="This permanently removes the palette and its photo from your journal."
           busy={busy} cancel={() => { setConfirm(false); setError(''); }}>
           {error && <p className="error" role="alert">{error}</p>}

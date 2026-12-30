@@ -3,9 +3,11 @@ import { api, cropImage, encodeImage, observations } from './api';
 import { Checks, Disclosure, HexList, PaletteStrip, SelectField } from './components';
 import { Feelings, mergeFeelings } from './Feelings';
 import { Icon, IconButton } from './icons';
+import { FeelingChips } from './QuickDrop';
+import { clearDraft, readDraft, writeDraft } from './drafts';
+import { entryNotePrompt, localDateInput, preparePhoto } from './photoInput';
 
 const fullCrop = { left: 0, top: 0, right: 100, bottom: 100 };
-const initialCrop = { left: 5, top: 5, right: 95, bottom: 95 };
 const empty = { title: '', note: '', category: '', moods: [], caught: [], tags: [], collection_ids: [], colors: [] };
 const handles = [
   ['top', 'left', 'Top left'], ['top', 'right', 'Top right'],
@@ -175,12 +177,12 @@ function PhotoSampler({ src, selected, onSample, cancel }) {
   </div>;
 }
 
-export function Editor({ photo, collections, addCollection, done, cancel, suggestions, onDirty }) {
+export function Editor({ photo, collections, addCollection, done, cancel, suggestions, onDirty, draftKey }) {
   const [form, setForm] = useState(photo || empty);
   const [tags, setTags] = useState((photo?.tags || []).join(', '));
   const [original, setOriginal] = useState(null);
   const [cropped, setCropped] = useState(null);
-  const [box, setBox] = useState(initialCrop);
+  const [box, setBox] = useState(fullCrop);
   const [step, setStep] = useState(photo ? 'details' : 'upload');
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState('');
@@ -190,6 +192,10 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
   const [tagError, setTagError] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [feelingDraft, setFeelingDraft] = useState('');
+  const [entryAt, setEntryAt] = useState(photo ? localDateInput(photo.entry_at || photo.created_at) : '');
+  const [ready, setReady] = useState(false);
+  const [manualColor, setManualColor] = useState('#B03020');
+  const [colorsOpen, setColorsOpen] = useState(false);
   const originalUrl = useImageUrl(original);
   const cropUrl = useImageUrl(cropped);
   const image = useRef(null);
@@ -198,6 +204,37 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
   const errorMessage = useRef(null);
   const tagsField = useRef(null);
   const swatch = useRef(null);
+  const dirtyDraft = useRef(false);
+  const writes = useRef(Promise.resolve());
+  const hasImage = Boolean(cropped || photo?.image_url);
+
+  useEffect(() => {
+    let active = true;
+    readDraft(draftKey).then(snapshot => {
+      if (!active || !snapshot) return;
+      setForm(snapshot.form);
+      setTags(snapshot.tags);
+      setOriginal(snapshot.original);
+      setCropped(snapshot.cropped);
+      setBox(snapshot.box);
+      setStep(snapshot.step);
+      setFeelingDraft(snapshot.feelingDraft);
+      setEntryAt(snapshot.entryAt);
+    }).catch(() => {}).finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!ready || !dirtyDraft.current) return;
+    const snapshot = { form, tags, original, cropped, box, step, feelingDraft, entryAt };
+    writes.current = writes.current.catch(() => {}).then(() => writeDraft(draftKey, snapshot));
+    writes.current.catch(() => setError('This device couldn’t store the draft.'));
+  }, [ready, form, tags, original, cropped, box, step, feelingDraft, entryAt, draftKey]);
+
+  function markDirty() {
+    dirtyDraft.current = true;
+    onDirty();
+  }
 
   useEffect(() => {
     if (previousStep.current === step) return;
@@ -206,9 +243,10 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
   }, [step]);
 
   useEffect(() => { if (error) errorMessage.current?.focus(); }, [error]);
+  useEffect(() => { if (ready) heading.current?.focus({ preventScroll: true }); }, [ready]);
 
   function change(key, value) {
-    onDirty();
+    markDirty();
     setForm(current => ({ ...current, [key]: value }));
   }
 
@@ -228,12 +266,26 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
     const file = event.target.files[0];
     event.target.value = '';
     if (!file) return;
-    onDirty();
+    markDirty();
     run(async () => {
-      if (file.size > 12 * 1024 * 1024) throw new Error('Choose a photo under 12 MB.');
-      const clean = await api('/normalize', { method: 'POST', data: file });
+      const { file: prepared, takenAt } = await preparePhoto(file);
+      const clean = await api('/normalize', { method: 'POST', data: prepared });
+      const colors = await api('/extract', { method: 'POST', data: clean });
       setOriginal(clean);
-      setBox(initialCrop);
+      setCropped(clean);
+      setBox(fullCrop);
+      if (takenAt) setEntryAt(localDateInput(takenAt));
+      change('colors', colors);
+      setStep('details');
+    });
+  }
+
+  function adjustCrop() {
+    if (original) { setStep('crop'); return; }
+    if (!photo?.image_url) return;
+    run(async () => {
+      setOriginal(await api(photo.image_url.slice('/api'.length)));
+      setBox(fullCrop);
       setStep('crop');
     });
   }
@@ -265,10 +317,17 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
       const data = { title: title.trim(), note, category, moods: feelings, caught, collection_ids,
         colors: colors.map(({ hex, share }) => ({ hex, share })),
         tags: tagList };
-      if (!photo) data.image = await encodeImage(cropped);
+      if (entryAt) {
+        const original = photo?.entry_at || photo?.created_at;
+        if (!original || localDateInput(original) !== entryAt) data.entry_at = new Date(entryAt).toISOString();
+      }
+      if (cropped) data.image = await encodeImage(cropped);
       const saved = await api(photo ? '/photos/' + photo.id : '/photos', {
         method: photo ? 'PATCH' : 'POST', data,
       });
+      dirtyDraft.current = false;
+      await writes.current.catch(() => {});
+      await clearDraft(draftKey).catch(() => {});
       done(saved);
     });
   }
@@ -307,20 +366,35 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
     if (busy || !collectionName.trim()) return;
     run(async () => {
       const collection = await addCollection(collectionName);
-      onDirty();
+      markDirty();
       setForm(current => ({ ...current, collection_ids: [...current.collection_ids, collection.id] }));
       setCollectionError('');
       setCollectionName('');
     }, setCollectionError);
   }
 
+  async function startOver() {
+    dirtyDraft.current = false;
+    onDirty(false);
+    await writes.current.catch(() => {});
+    await clearDraft(draftKey).catch(() => {});
+    setForm(empty);
+    setTags('');
+    setFeelingDraft('');
+    setOriginal(null);
+    setCropped(null);
+    setBox(fullCrop);
+    setEntryAt('');
+    setStep('upload');
+  }
+
+  if (!ready) return <p role="status">Opening editor…</p>;
+
   return <section className="editor">
     <div className="title-row"><IconButton icon="back" label="Go back" onClick={cancel} disabled={busy} />
-      <h1 tabIndex={-1} ref={heading}>{photo ? 'Edit palette' : 'New palette'}</h1></div>
-    {!photo && <ol className="editor-steps" aria-label="Palette creation progress">
-      {[['upload', 'Photo', 'image'], ['crop', 'Crop', 'crop'], ['details', 'Palette', 'color']].map(([id, label, icon]) =>
-        <li key={id} aria-current={step === id ? 'step' : undefined}><Icon name={icon} />{label}</li>)}
-    </ol>}
+      <h1 tabIndex={-1} ref={heading}>{photo ? 'Edit palette' : 'New palette'}</h1>
+      {!photo && step === 'details' && <button className="link" type="button" disabled={busy} onClick={startOver}>Start over</button>}
+    </div>
     {error && <p ref={errorMessage} tabIndex={-1} className="error" role="alert">{error}</p>}
     {step === 'upload' && <div className="upload-section">
       <span className="empty-icon"><Icon name="image" /></span>
@@ -334,44 +408,27 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
           <input aria-label="Upload photo" type="file" accept="image/jpeg,image/png,image/webp"
             disabled={busy} onChange={choose} /></label>
       </div>
-      <p className="muted upload-spec" role="status">{busy ? 'Preparing your photo…' : 'JPEG, PNG or WebP · Up to 12 MB'}</p>
+      <p className="muted upload-spec" role="status">{busy ? 'Preparing your photo…' : 'JPEG, PNG or WebP'}</p>
     </div>}
     {step === 'crop' && <div className="crop-section">
       <h2>Frame your scene</h2>
-      <Cropper key={originalUrl} src={originalUrl} box={box} setBox={setBox} image={image} />
+      <Cropper key={originalUrl} src={originalUrl} box={box} setBox={value => { setBox(value); markDirty(); }} image={image} />
       <div className="actions">
         <button className="primary" type="button" disabled={busy} onClick={useCrop}>
           {busy ? 'Extracting colors…' : 'Use crop & extract colors'}</button>
-        <button className="link" type="button" disabled={busy} onClick={() => setBox(fullCrop)}>Use full photo</button>
-        <button className="link" type="button" disabled={busy} onClick={() => setStep('upload')}>Choose another photo</button>
+        <button className="link" type="button" disabled={busy} onClick={() => { setBox(fullCrop); markDirty(); }}>Use full photo</button>
+        <button className="link" type="button" disabled={busy} onClick={() => setStep('details')}>Back to palette</button>
       </div>
     </div>}
     {step === 'details' && <form className="editor-grid palette-editor" onSubmit={save} aria-busy={busy}>
-      <section className="editor-photo">
-        <div className="panel-heading">
-          <h2>Photo & palette</h2>
-          <div className="actions">
-            {!photo && <IconButton icon="crop" text label="Adjust crop" disabled={busy} onClick={() => setStep('crop')} />}
-            <IconButton icon="plus" text label="Add swatch" disabled={busy || form.colors.length >= 12}
-              onClick={event => { swatch.current = event.currentTarget; setSelected(form.colors.length); }} />
-          </div>
-        </div>
-        <div className="photo-mat"><PhotoSampler src={photo?.image_url || cropUrl} selected={selected} cancel={stopSampling}
-          onSample={sampled} /></div>
-        <PaletteStrip colors={form.colors} />
-        <p className="muted" id="sample-instructions">{selected === null
-          ? 'Select a swatch to replace its color with a point from the photo.'
-          : 'Tap a point on the photo, or use the arrow keys and Enter to sample.'}</p>
-        <HexList colors={form.colors} names={photo?.color_names} selected={selected} onRemove={removeSwatch} onMove={moveSwatch}
-          onSelect={(index, from) => { swatch.current = from; setSelected(selected === index ? null : index); }} />
-      </section>
       <section className="editor-fields">
         <div className="panel-heading"><h2>Journal entry</h2></div>
         <div className="form-fields editor-essentials">
-        <Feelings values={form.moods} draft={feelingDraft} setDraft={value => { setFeelingDraft(value); if (value.trim()) onDirty(); }}
+        <FeelingChips selected={form.moods} change={value => change('moods', value)} />
+        <Feelings values={form.moods} draft={feelingDraft} setDraft={value => { setFeelingDraft(value); markDirty(); }}
           suggestions={suggestions} setValues={value => change('moods', value)} />
         <label>Note <small className="optional">Optional</small><textarea rows={3} maxLength={4000} value={form.note}
-          placeholder="What do you want to remember?" onChange={event => change('note', event.target.value)} /></label>
+          placeholder={entryNotePrompt} onChange={event => change('note', event.target.value)} /></label>
         </div>
         <div className="editor-disclosures">
         <Disclosure icon="edit" title="Palette details" description="Title, category, tags, and observations"
@@ -383,10 +440,12 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
               <label>Category<input value={form.category} maxLength={60} placeholder="Interiors"
                 onChange={event => change('category', event.target.value)} /></label>
             </div>
+            <label>Entry date<input type="datetime-local" value={entryAt}
+              onChange={event => { setEntryAt(event.target.value); markDirty(); }} /></label>
             <div><label htmlFor="palette-tags">Tags</label>
               <input id="palette-tags" ref={tagsField} value={tags} maxLength={1220} placeholder="linen, afternoon"
               aria-describedby={tagError ? 'tag-error' : 'tag-hint'} aria-invalid={tagError ? true : undefined}
-              onChange={event => { setTags(event.target.value); setTagError(''); onDirty(); }} />
+              onChange={event => { setTags(event.target.value); setTagError(''); markDirty(); }} />
               <small id="tag-hint" className="field-hint">Separate tags with commas.</small>
               {tagError && <small id="tag-error" className="field-error">{tagError}</small>}
             </div>
@@ -415,11 +474,35 @@ export function Editor({ photo, collections, addCollection, done, cancel, sugges
           </div>
         </Disclosure>
         </div>
+      </section>
+      <section className="editor-photo">
+        <div className="panel-heading">
+          <h2>Photo & palette</h2>
+          <div className="actions">
+            {hasImage && <IconButton icon="crop" text label="Adjust crop" disabled={busy} onClick={adjustCrop} />}
+          </div>
+        </div>
+        <PaletteStrip colors={form.colors} />
+        <Disclosure icon="color" title="Adjust colors" open={colorsOpen}
+          onToggle={event => { setColorsOpen(event.currentTarget.open); if (!event.currentTarget.open) setSelected(null); }}>
+        {hasImage && colorsOpen && <div className="photo-mat"><PhotoSampler src={cropUrl || photo?.image_url} selected={selected} cancel={stopSampling}
+          onSample={sampled} /></div>}
+        <div className="actions"><IconButton icon="plus" text label="Add swatch" disabled={busy || form.colors.length >= 12}
+          onClick={event => { swatch.current = event.currentTarget; setSelected(form.colors.length); }} /></div>
+        {hasImage && <p className="muted" id="sample-instructions">{selected === null
+          ? 'Select a swatch to replace its color with a point from the photo.'
+          : 'Tap a point on the photo, or use the arrow keys and Enter to sample.'}</p>}
+        {!hasImage && selected !== null && <div className="actions"><label>Swatch color<input type="color" value={manualColor}
+          onChange={event => setManualColor(event.target.value)} /></label>
+          <button type="button" onClick={() => sampled(manualColor.toUpperCase())}>Use color</button></div>}
+        <HexList colors={form.colors} names={photo?.color_names} selected={selected} onRemove={removeSwatch} onMove={moveSwatch}
+          onSelect={(index, from) => { swatch.current = from; setSelected(selected === index ? null : index); }} />
+        </Disclosure>
+      </section>
         <div className="actions editor-save">
           <button className="secondary" type="button" disabled={busy} onClick={cancel}>Cancel</button>
           <button className="primary" disabled={busy} type="submit">{busy ? 'Working…' : 'Save palette'}</button>
         </div>
-      </section>
     </form>}
   </section>;
 }

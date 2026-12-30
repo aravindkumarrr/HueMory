@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -7,7 +8,8 @@ import os
 import re
 import secrets
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -16,7 +18,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,24 +27,26 @@ from PIL import Image
 from skimage.color import deltaE_ciede2000
 from sqlalchemy import case, create_engine, delete, event, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, load_only, raiseload
+from sqlalchemy.orm import Session, load_only, raiseload, selectinload
 from starlette.background import BackgroundTask
 
 from .colors import UPLOAD_LIMIT, extract_palette, hex_lab, jpeg_bytes, normalize_photo
 from .accent import accent_dict, refresh_accent
 from .db import (
-    AccentPreference, Base, Collection, ColorGroup, LoginSession, PaletteColor, PasswordReset,
+    AccentPreference, Base, Collection, ColorGroup, JournalEntry, JournalSettings, LoginSession, PaletteColor, PasswordReset,
     PendingPhotoDeletion, Photo, PhotoSearch, Profile, SwatchGroup, Tag, User, new_id, now,
 )
 from .graph import dictionary, related
 from .groups import ColorIndex, RULE_VERSION, grouped_areas, lock_user, missing_swatches, update_index
-from .journal import automatic_title, color_name, index_photo, mood_key, summary
+from .journal import automatic_title, color_name, date_string, entry_has_photo, index_photo, mood_key, summary
+from .migrations import upgrade
 from .recovery import RESET_SECONDS, digest, email_sender, replace_password, request_reset
 from .storage import BucketPhotos, LocalPhotos
 
 log = logging.getLogger(__name__)
 COOKIE = "huemory_session"
 SESSION_SECONDS = 14 * 24 * 60 * 60
+SESSION_RENEW_WINDOW = SESSION_SECONDS - 24 * 60 * 60
 PASSWORDS = PasswordHasher()
 DUMMY_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
 ENCODED_LIMIT = 4 * ((UPLOAD_LIMIT + 2) // 3)
@@ -119,6 +123,8 @@ class PaletteInput(Input):
         default_factory=list, max_length=50
     )
     colors: list[Swatch] = Field(min_length=1, max_length=12)
+    entry_at: datetime | None = None
+    image: str | None = Field(default=None, max_length=ENCODED_LIMIT)
 
     @model_validator(mode="after")
     def areas(self):
@@ -127,8 +133,14 @@ class PaletteInput(Input):
         return self
 
 
-class NewPalette(PaletteInput):
-    image: str = Field(max_length=ENCODED_LIMIT)
+class EntryChange(Input):
+    private_memory: bool | None = None
+    forget: Literal["now", "tomorrow", "cancel"] | None = None
+
+
+class PreferenceInput(Input):
+    after_photo: Literal["save", "ask", "editor"] = "ask"
+    pinned: list[Literal["tags", "collections", "title", "category", "caught"]] = Field(default_factory=list, max_length=5)
 
 
 class CollectionInput(Input):
@@ -155,6 +167,9 @@ class ApiGuards:
                 if not any(name == b"cache-control" for name, _ in message["headers"]):
                     message["headers"].append((b"cache-control", b"no-store"))
                 message["headers"].append((b"x-content-type-options", b"nosniff"))
+                cookie = scope.get("state", {}).get("journal_renewal")
+                if cookie and not any(name == b"set-cookie" for name, _ in message["headers"]):
+                    message["headers"].append(cookie)
             await send(message)
 
         if scope["method"] in {"POST", "PATCH", "DELETE"}:
@@ -169,7 +184,9 @@ class ApiGuards:
                 "/api/normalize": UPLOAD_LIMIT,
                 "/api/extract": UPLOAD_LIMIT,
                 "/api/photos": ENCODED_LIMIT + 64 * 1024,
-            }.get(scope["path"], 64 * 1024)
+                "/api/photos/drop": UPLOAD_LIMIT,
+            }.get(scope["path"], ENCODED_LIMIT + 64 * 1024 if scope["method"] == "PATCH"
+                  and re.fullmatch(r"/api/photos/[a-f0-9]{32}", scope["path"]) else 64 * 1024)
             body = bytearray()
             while True:
                 message = await receive()
@@ -210,7 +227,8 @@ def purge_pending(db, storage):
 
 def photo_key(photo, thumbnail=False):
     suffix = "-thumb" if thumbnail else ""
-    return f"{photo.user_id}/{photo.id}{suffix}.jpg"
+    revision = f"-{photo.entry.revision}" if photo.entry and photo.entry.revision else ""
+    return f"{photo.user_id}/{photo.id}{revision}{suffix}.jpg"
 
 
 def make_thumbnail(photo):
@@ -220,7 +238,8 @@ def make_thumbnail(photo):
 
 
 def queue_photo_deletion(db, photo):
-    db.add_all(PendingPhotoDeletion(key=photo_key(photo, thumbnail)) for thumbnail in (False, True))
+    if entry_has_photo(photo):
+        db.add_all(PendingPhotoDeletion(key=photo_key(photo, thumbnail)) for thumbnail in (False, True))
 
 
 def serialize_photo(photo):
@@ -230,6 +249,7 @@ def serialize_photo(photo):
         "category": photo.category,
         "caught": photo.caught,
         "tags": sorted(tag.name for tag in photo.tags),
+        "forget_at": date_string(photo.entry.forget_at) if photo.entry and photo.entry.forget_at else None,
     }
 
 
@@ -272,6 +292,68 @@ def checked_photo(data):
         raise HTTPException(422, str(error)) from error
 
 
+def require_entry(photo):
+    if photo.entry is None:
+        photo.entry = JournalEntry(has_photo=True)
+    return photo.entry
+
+
+def entry_instant(value):
+    return value.astimezone(timezone.utc) if value and value.tzinfo else value
+
+
+def capture_time(data):
+    try:
+        with Image.open(BytesIO(data)) as image:
+            exif = image.getexif()
+            sub = exif.get_ifd(34665)
+            stamp = sub.get(36867) or exif.get(36867) or exif.get(306)
+            if stamp:
+                return datetime.strptime(stamp, "%Y:%m:%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError, OSError):
+        pass
+    return None
+
+
+def decode_upload(image):
+    try:
+        return checked_photo(base64.b64decode(image, validate=True))
+    except (binascii.Error, ValueError) as error:
+        raise HTTPException(422, "The photo could not be read.") from error
+
+
+def commit_photo(db, storage, photo, image=None):
+    keys = []
+    try:
+        if image is not None:
+            keys.append(photo_key(photo))
+            storage.put(keys[-1], jpeg_bytes(image))
+            keys.append(photo_key(photo, True))
+            storage.put(keys[-1], make_thumbnail(image))
+        db.commit()
+    except Exception:
+        for key in keys:
+            try:
+                storage.delete(key)
+            except Exception:
+                log.exception("Could not remove an object after a failed palette save.")
+        raise
+
+
+def forget_due(db, user_id=None):
+    due = select(Photo).join(JournalEntry).where(JournalEntry.forget_at <= now())
+    if user_id:
+        due = due.where(Photo.user_id == user_id)
+    owners = db.scalars(due.with_only_columns(Photo.user_id).distinct()).all()
+    for owner in owners:
+        lock_user(db, owner)
+        for photo in db.scalars(due.where(Photo.user_id == owner)).all():
+            photo.note = ""
+            photo.entry.forget_at = None
+            index_photo(db, photo)
+        db.commit()
+
+
 def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_cookies=None, reset_sender=None):
     directory = Path(data_dir or os.environ.get("HUEMORY_DATA_DIR", ".data")).resolve()
     directory.mkdir(parents=True, exist_ok=True)
@@ -292,7 +374,9 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
 
     @asynccontextmanager
     async def lifespan(_):
-        Base.metadata.create_all(engine)
+        migrated = {"schema_changes", "journal_entries", "journal_settings"}
+        Base.metadata.create_all(engine, tables=[table for table in Base.metadata.sorted_tables if table.name not in migrated])
+        upgrade(engine)
         with Session(engine) as db:
             purge_pending(db, storage)
             for user_id in db.scalars(select(Photo.user_id).where(missing_swatches()).distinct()).all():
@@ -305,8 +389,28 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
                 for photo in missing:
                     index_photo(db, photo)
                 db.commit()
-        yield
-        engine.dispose()
+            forget_due(db)
+
+        def clear_due():
+            with Session(engine) as db:
+                forget_due(db)
+
+        async def clear_regularly():
+            while True:
+                await asyncio.sleep(30)
+                try:
+                    await asyncio.to_thread(clear_due)
+                except Exception:
+                    log.exception("Could not run scheduled note deletion.")
+
+        worker = asyncio.create_task(clear_regularly())
+        try:
+            yield
+        finally:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+            engine.dispose()
 
     app = FastAPI(title="HueMory", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(ApiGuards)
@@ -328,17 +432,32 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
 
     def current_user(request: Request, db: DB):
         session = db.get(LoginSession, token_hash(request))
-        if session is None or session.expires <= time.time():
+        current = int(time.time())
+        if session is None or session.expires <= current:
             raise HTTPException(401, "Log in to open your journal.")
-        return db.get(User, session.user_id)
+        user_id = session.user_id
+        if not request.url.path.endswith(("/image", "/thumbnail")):
+            if session.expires - current <= SESSION_RENEW_WINDOW:
+                session.expires = current + SESSION_SECONDS
+                db.commit()
+                cookie = Response()
+                cookie.set_cookie(COOKIE, request.cookies[COOKIE], max_age=SESSION_SECONDS, httponly=True,
+                                  secure=secure_cookies, samesite="strict", path="/api")
+                request.state.journal_renewal = cookie.raw_headers[-1]
+            forget_due(db, user_id)
+        return db.get(User, user_id)
 
     Account = Annotated[User, Depends(current_user)]
 
     def profile_data(db, user):
         profile = db.get(Profile, user.id)
+        journal = db.get(JournalSettings, user.id)
         return {
             "email": user.email, "name": profile.name if profile else "",
             "accent": accent_dict(db.get(AccentPreference, user.id)),
+            "journal": {"after_photo": journal.after_photo, "pinned": journal.pinned} if journal else {
+                "after_photo": "ask", "pinned": [],
+            },
         }
 
     def verify_password(user, password):
@@ -454,6 +573,18 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
         db.commit()
         return profile_data(db, user)
 
+    @app.patch("/api/profile/journal")
+    def change_journal_settings(data: PreferenceInput, db: DB, user: Account):
+        lock_user(db, user.id)
+        journal = db.get(JournalSettings, user.id)
+        if not journal:
+            journal = JournalSettings(user_id=user.id)
+            db.add(journal)
+        journal.after_photo = data.after_photo
+        journal.pinned = list(dict.fromkeys(data.pinned))
+        db.commit()
+        return profile_data(db, user)
+
     @app.delete("/api/profile", status_code=204)
     def delete_profile(data: AccountDeletion, response: Response, db: DB, user: Account):
         lock_user(db, user.id)
@@ -538,11 +669,16 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
     def journal_photos(user):
         return select(Photo).where(Photo.user_id == user.id)
 
+    def in_date_order(statement):
+        return statement.outerjoin(JournalEntry).order_by(func.coalesce(JournalEntry.entry_at, Photo.created_at).desc(), Photo.id)
+
     @app.get("/api/photos/index")
     def photo_index(db: DB, user: Account):
-        statement = journal_photos(user).options(load_only(Photo.id, Photo.created_at, Photo.title, Photo.moods),
-                                                raiseload(Photo.tags)).order_by(Photo.created_at.desc(), Photo.id)
-        return [summary(photo) for photo in db.scalars(statement)]
+        statement = in_date_order(journal_photos(user).options(
+            load_only(Photo.id, Photo.created_at, Photo.title, Photo.moods), raiseload(Photo.tags)
+        ))
+        return [{**summary(photo), "note_preview": snippet}
+                for photo, snippet in db.execute(statement.add_columns(func.substr(Photo.note, 1, 120)))]
 
     @app.get("/api/journal/export")
     def export_journal(db: DB, user: Account):
@@ -552,8 +688,9 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
             with ZipFile(path, mode="w", allowZip64=True) as bundle:
                 entries = []
                 for photo in db.scalars(journal_photos(user).order_by(Photo.created_at, Photo.id)).yield_per(50):
-                    filename = f"photos/{photo.id}.jpg"
-                    bundle.writestr(filename, storage.get(photo_key(photo)), compress_type=ZIP_STORED)
+                    filename = f"photos/{photo.id}.jpg" if entry_has_photo(photo) else None
+                    if filename:
+                        bundle.writestr(filename, storage.get(photo_key(photo)), compress_type=ZIP_STORED)
                     entry = serialize_photo(photo)
                     entry.pop("image_url")
                     entry.pop("thumbnail_url")
@@ -614,40 +751,36 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
                 PaletteColor.hex.in_(matches), PaletteColor.photo_id.in_(candidates)
             ).group_by(PaletteColor.photo_id).subquery()
             statement = statement.join(ranking, ranking.c.photo_id == Photo.id).order_by(ranking.c.distance)
-        statement = statement.order_by(Photo.created_at.desc(), Photo.id).offset(offset).limit(limit + 1)
+        statement = in_date_order(statement).offset(offset).limit(limit + 1)
         photos = db.scalars(statement).all()
         if len(photos) > limit:
             response.headers["X-Next-Offset"] = str(offset + limit)
         return [serialize_photo(photo) for photo in photos[:limit]]
 
     @app.post("/api/photos", status_code=201)
-    def create_photo(data: NewPalette, db: DB, user: Account):
-        try:
-            image = base64.b64decode(data.image, validate=True)
-        except (binascii.Error, ValueError) as error:
-            raise HTTPException(422, "The photo could not be read.") from error
-        decoded = checked_photo(image)
-        clean, thumbnail = jpeg_bytes(decoded), make_thumbnail(decoded)
+    def create_photo(data: PaletteInput, db: DB, user: Account):
+        image = decode_upload(data.image) if data.image else None
+        return save_photo(db, user, data, image)
+
+    @app.post("/api/photos/drop", status_code=201)
+    def quick_drop(body: PhotoBody, db: DB, user: Account,
+                   x_capture_date: Annotated[datetime | None, Header()] = None):
+        image = checked_photo(body)
+        data = PaletteInput(colors=extract_palette(image), entry_at=x_capture_date or capture_time(body))
+        return save_photo(db, user, data, image)
+
+    def save_photo(db, user, data, image):
         lock_user(db, user.id)
         photo = Photo(id=new_id(), user_id=user.id, created_at=now())
+        if data.entry_at or image is None:
+            photo.entry = JournalEntry(entry_at=entry_instant(data.entry_at), has_photo=image is not None)
         apply_palette(db, user, photo, data)
         db.add(photo)
         db.flush()
         index_photo(db, photo)
         ColorIndex(db, user.id).assign(photo)
         refresh_accent(db, user.id)
-        keys = (photo_key(photo), photo_key(photo, True))
-        try:
-            storage.put(keys[0], clean)
-            storage.put(keys[1], thumbnail)
-            db.commit()
-        except Exception:
-            for key in keys:
-                try:
-                    storage.delete(key)
-                except Exception:
-                    log.exception("Could not remove an object after a failed palette save.")
-            raise
+        commit_photo(db, storage, photo, image)
         return serialize_photo(photo)
 
     @app.get("/api/photos/{photo_id}")
@@ -656,8 +789,10 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
 
     @app.get("/api/photos/{photo_id}/{size}")
     def photo_image(photo_id: str, size: Literal["image", "thumbnail"], request: Request, db: DB, user: Account):
-        options = (load_only(Photo.id, Photo.user_id), raiseload("*"))
+        options = (load_only(Photo.id, Photo.user_id), raiseload("*"), selectinload(Photo.entry))
         photo = owned(db, Photo, user, photo_id, *options)
+        if not entry_has_photo(photo):
+            raise HTTPException(404, "This entry does not have a photo.")
         key = photo_key(photo, size == "thumbnail")
         try:
             try:
@@ -668,6 +803,7 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
                 # Existing palettes get thumbnails lazily on first use. Lock against delete and other backfills.
                 lock_user(db, user.id)
                 photo = owned(db, Photo, user, photo_id, *options)
+                key = photo_key(photo, True)
                 try:
                     etag = storage.etag(key)
                 except FileNotFoundError:
@@ -685,13 +821,39 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
 
     @app.patch("/api/photos/{photo_id}")
     def edit_photo(photo_id: str, data: PaletteInput, db: DB, user: Account):
+        image = decode_upload(data.image) if data.image else None
         lock_user(db, user.id)
         photo = owned(db, Photo, user, photo_id)
+        if "entry_at" in data.model_fields_set:
+            require_entry(photo).entry_at = entry_instant(data.entry_at)
+        if image is not None:
+            queue_photo_deletion(db, photo)
+            entry = require_entry(photo)
+            entry.has_photo, entry.revision = True, new_id()
         apply_palette(db, user, photo, data)
         db.flush()
         index_photo(db, photo)
         ColorIndex(db, user.id).assign(photo)
         refresh_accent(db, user.id)
+        commit_photo(db, storage, photo, image)
+        if image is not None:
+            purge_pending(db, storage)
+        return serialize_photo(photo)
+
+    @app.patch("/api/photos/{photo_id}/privacy")
+    def edit_entry_privacy(photo_id: str, data: EntryChange, db: DB, user: Account):
+        lock_user(db, user.id)
+        photo = owned(db, Photo, user, photo_id)
+        entry = require_entry(photo)
+        if data.private_memory is not None:
+            entry.private_memory = data.private_memory
+        if data.forget == "now":
+            photo.note, entry.forget_at = "", None
+            index_photo(db, photo)
+        elif data.forget == "tomorrow":
+            entry.forget_at = now() + timedelta(hours=24)
+        elif data.forget == "cancel":
+            entry.forget_at = None
         db.commit()
         return serialize_photo(photo)
 
@@ -711,10 +873,16 @@ def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_c
               family: Family | None = None):
         if bool(photo) == bool(mood):
             raise HTTPException(422, "Choose one palette or feeling to start from.")
-        photos = list(db.scalars(select(Photo).where(Photo.user_id == user.id).order_by(
-            Photo.created_at.desc(), Photo.id,
-        )))
+        statement = in_date_order(journal_photos(user))
+        if photo:
+            statement = statement.where(or_(JournalEntry.private_memory.is_not(True), Photo.id == photo))
+        else:
+            statement = statement.where(JournalEntry.private_memory.is_not(True))
+        photos = list(db.scalars(statement))
         areas, groups = grouped_areas(db, user.id)
+        areas = {photo.id: areas[photo.id] for photo in photos if photo.id in areas}
+        used_groups = {key for shares in areas.values() for key in shares}
+        groups = {key: group for key, group in groups.items() if key in used_groups}
         seed = ("photo", photo) if photo else ("mood", mood.casefold())
         result = related(photos, areas, groups, seed, family)
         if result is None:

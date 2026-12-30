@@ -46,6 +46,7 @@ class Photo(Base):
     )
     tags: Mapped[list["Tag"]] = relationship(secondary="photo_tags", lazy="selectin")
     collections: Mapped[list["Collection"]] = relationship(secondary="collection_photos", lazy="selectin")
+    entry: Mapped["JournalEntry | None"] = relationship(lazy="selectin", cascade="all, delete-orphan")
 
 
 class PaletteColor(Base):
@@ -140,3 +141,25 @@ class PasswordReset(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     digest: Mapped[str] = mapped_column(String(64), unique=True)
     issued_at: Mapped[int] = mapped_column(Integer)
+
+
+class JournalEntry(Base):
+    __tablename__ = "journal_entries"
+    photo_id: Mapped[str] = mapped_column(ForeignKey("photos.id", ondelete="CASCADE"), primary_key=True)
+    entry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    has_photo: Mapped[bool] = mapped_column(Boolean, default=True)
+    revision: Mapped[str] = mapped_column(String(32), default="")
+    private_memory: Mapped[bool] = mapped_column(Boolean, default=False)
+    forget_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class JournalSettings(Base):
+    __tablename__ = "journal_settings"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    after_photo: Mapped[str] = mapped_column(String(12), default="ask")
+    pinned: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class SchemaChange(Base):
+    __tablename__ = "schema_changes"
+    version: Mapped[str] = mapped_column(String(30), primary_key=True)

@@ -1,4 +1,5 @@
-export const moods = ['Calm', 'Cozy', 'Fresh', 'Energetic', 'Playful', 'Elegant', 'Nostalgic', 'Moody'];
+export const moods = ['Calm', 'Cozy', 'Fresh', 'Energetic', 'Playful', 'Elegant', 'Nostalgic', 'Moody',
+  'Jealous', 'Petty', 'Smug', 'Numb', 'Lonely', 'Lazy', 'Proud'];
 export const observations = ['Colors', 'Light', 'Texture', 'Layout'];
 
 export class ApiError extends Error {
@@ -8,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = 'GET', data, signal, paginated = false, quiet = false } = {}) {
+export async function api(path, { method = 'GET', data, signal, paginated = false, quiet = false, headers } = {}) {
   const isImage = data instanceof Blob;
   const response = await fetch('/api' + path, {
     method,
@@ -16,6 +17,7 @@ export async function api(path, { method = 'GET', data, signal, paginated = fals
     headers: {
       ...(method === 'GET' ? {} : { 'X-HueMory-Request': '1' }),
       ...(data ? { 'Content-Type': isImage ? 'application/octet-stream' : 'application/json' } : {}),
+      ...headers,
     },
     body: data ? (isImage ? data : JSON.stringify(data)) : undefined,
   });

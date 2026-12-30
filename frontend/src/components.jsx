@@ -35,7 +35,7 @@ export function EmptyState({ icon, title, children, action, onAction }) {
   </div>;
 }
 
-export function ConfirmDialog({ title, description, cancel, busy, children }) {
+export function ConfirmDialog({ title, description, cancel, busy, children, className = '' }) {
   const id = useId();
   const dialog = useRef(null);
   useEffect(() => {
@@ -48,7 +48,7 @@ export function ConfirmDialog({ title, description, cancel, busy, children }) {
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
   }, []);
-  return <dialog ref={dialog} className="confirm-dialog" aria-labelledby={id} aria-describedby={id + '-description'}
+  return <dialog ref={dialog} className={'confirm-dialog ' + className} aria-labelledby={id} aria-describedby={id + '-description'}
     onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}>
     <h2 id={id}>{title}</h2>
     <p id={id + '-description'}>{description}</p>

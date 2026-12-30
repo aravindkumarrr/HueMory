@@ -1,3 +1,5 @@
+import { api } from './api';
+
 function nameFor(photo, color) {
   return photo.color_names?.[color.hex] || 'color';
 }
@@ -41,14 +43,17 @@ export async function exportPalette(photo, format) {
     download(new Blob([JSON.stringify({ palette: colors }, null, 2)], { type: 'application/json' }), base + '.tokens.json');
     return;
   }
-  const img = new Image();
-  const photoBlob = await api(photo.image_url.slice('/api'.length));
-  const imageUrl = URL.createObjectURL(photoBlob);
-  try {
-    img.src = imageUrl;
-    await img.decode();
-  } finally {
-    URL.revokeObjectURL(imageUrl);
+  let img;
+  if (photo.image_url) {
+    img = new Image();
+    const photoBlob = await api(photo.image_url.slice('/api'.length));
+    const imageUrl = URL.createObjectURL(photoBlob);
+    try {
+      img.src = imageUrl;
+      await img.decode();
+    } finally {
+      URL.revokeObjectURL(imageUrl);
+    }
   }
   const canvas = document.createElement('canvas');
   canvas.width = 1200;
@@ -61,10 +66,20 @@ export async function exportPalette(photo, format) {
   const title = Array.from(photo.title);
   while (context.measureText(title.join('') + '…').width > 1080) title.pop();
   context.fillText(title.join('') + (title.length < Array.from(photo.title).length ? '…' : ''), 60, 100);
-  const scale = Math.min(1080 / img.width, 600 / img.height);
-  const width = img.width * scale;
-  const height = img.height * scale;
-  context.drawImage(img, (1200 - width) / 2, 140 + (600 - height) / 2, width, height);
+  if (img) {
+    const scale = Math.min(1080 / img.width, 600 / img.height);
+    const width = img.width * scale;
+    const height = img.height * scale;
+    context.drawImage(img, (1200 - width) / 2, 140 + (600 - height) / 2, width, height);
+  } else {
+    let x = 60;
+    for (const color of photo.colors) {
+      const width = 1080 * color.share;
+      context.fillStyle = color.hex;
+      context.fillRect(x, 140, width, 600);
+      x += width;
+    }
+  }
   const cellWidth = 1080 / photo.colors.length;
   for (const [index, color] of photo.colors.entries()) {
     const x = 60 + index * cellWidth;
@@ -82,5 +97,3 @@ export async function exportPalette(photo, format) {
   if (!blob) throw new Error('The palette image could not be created.');
   download(blob, base + '.png');
 }
-import { api } from './api';
-

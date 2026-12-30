@@ -10,7 +10,7 @@ function routeFor(path) {
   return { path, section: section || 'welcome', id, action, params: new URLSearchParams(query) };
 }
 
-const discard = () => window.confirm('Discard your unsaved palette changes?');
+const discard = () => window.confirm('Leave the editor? Your draft stays on this device.');
 
 export function useRoutes(dirty) {
   const [route, setRoute] = useState(() => routeFor(locationPath()));

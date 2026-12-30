@@ -340,5 +340,73 @@
       }
     ],
     "tint": "#8A6F58"
+  },
+  {
+    "title": "The bed can wait",
+    "alt": "Rumpled sheets on an unmade bed",
+    "feelings": [
+      "Lazy"
+    ],
+    "src": "/unmade-bed.webp",
+    "row": null,
+    "colors": [
+      {
+        "hex": "#5B503F",
+        "share": 0.42915555555555557
+      },
+      {
+        "hex": "#928D86",
+        "share": 0.37724444444444444
+      },
+      {
+        "hex": "#2A2815",
+        "share": 0.12266666666666666
+      },
+      {
+        "hex": "#704D34",
+        "share": 0.021955555555555555
+      },
+      {
+        "hex": "#BCBDC1",
+        "share": 0.04897777777777778
+      }
+    ],
+    "tint": "#5B503F"
+  },
+  {
+    "title": "2 a.m. Maggi",
+    "alt": "Instant noodles with a fork and a wrapper on a kitchen counter",
+    "feelings": [
+      "Cozy"
+    ],
+    "src": "/late-noodles.webp",
+    "row": null,
+    "colors": [
+      {
+        "hex": "#9B652F",
+        "share": 0.2836444444444444
+      },
+      {
+        "hex": "#7D4A16",
+        "share": 0.19164444444444445
+      },
+      {
+        "hex": "#CA8511",
+        "share": 0.07324444444444445
+      },
+      {
+        "hex": "#241103",
+        "share": 0.39066666666666666
+      },
+      {
+        "hex": "#DFA709",
+        "share": 0.03111111111111111
+      },
+      {
+        "hex": "#C69866",
+        "share": 0.02968888888888889
+      }
+    ],
+    "tint": "#241103"
   }
 ]

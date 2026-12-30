@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { ConfirmDialog } from './components';
 import { Editor } from './Editor';
 import { Graph } from './Graph';
 import { IconButton } from './icons';
@@ -9,6 +10,7 @@ import { Profile } from './Profile';
 import { Recovery } from './Recovery';
 import { useRoutes } from './routing';
 import { Timeline } from './Timeline';
+import { QuickDrop, SaySheet } from './QuickDrop';
 
 const publicViews = new Set(['welcome', 'login', 'signup', 'forgot-password', 'reset-password']);
 
@@ -20,6 +22,9 @@ export function App({ Auth }) {
   const [photo, setPhoto] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [sheet, setSheet] = useState(null);
+  const [hidden, setHidden] = useState(false);
+  const [search, setSearch] = useState({ q: '', color: '', family: '', showColor: false, all: true });
   const [tint, setTint] = useState('#D3B796');
   const [theme, setTheme] = useState(() => localStorage.getItem('huemory-theme') ||
     (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
@@ -56,8 +61,7 @@ export function App({ Auth }) {
     if (!authenticated) return;
     function expired() {
       requested.current = route.path;
-      setNotice(dirty.current ? 'Your session expired and the unsaved changes were cleared. Sign in again to continue.'
-        : 'Your session expired. Sign in again to continue.');
+      setNotice('Your session expired. Sign in again to continue.');
       clearAccount();
       go('/login', { replace: true, force: true });
     }
@@ -95,6 +99,7 @@ export function App({ Auth }) {
       previous.current = route.path;
       pendingFocus.current = true;
       window.scrollTo(0, 0);
+      setSheet(null);
     }
     if (!pendingFocus.current || account === undefined || (authenticated && loading)) return;
     const heading = main.current?.querySelector('h1');
@@ -105,7 +110,7 @@ export function App({ Auth }) {
   }, [route.path, account, loading, activePhoto]);
 
   function navigate(path, options) {
-    if (go(path, options)) setError('');
+    if (go(path, options)) { setError(''); setSheet(null); }
   }
 
   function switchTheme() {
@@ -158,6 +163,9 @@ export function App({ Auth }) {
     setPhoto(null);
     setCollections([]);
     setPhotos([]);
+    setSheet(null);
+    setHidden(false);
+    setSearch({ q: '', color: '', family: '', showColor: false, all: true });
     setError('');
   }
 
@@ -175,11 +183,42 @@ export function App({ Auth }) {
 
   function saved(item) {
     dirty.current = false;
-    setPhotos(items => view === 'edit' ? items.map(old => old.id === item.id ? item : old) : [item, ...items]);
+    updateEntry(item);
     setPhoto(item);
     const detail = '/palette/' + item.id;
     if (view === 'edit' && from === detail) back(detail);
     else navigate(detail, { replace: true, force: true });
+    updateAccent();
+  }
+
+  function updateEntry(item) {
+    setPhotos(items => [...items.filter(old => old.id !== item.id), item].sort((a, b) =>
+      new Date(b.entry_at || b.created_at) - new Date(a.entry_at || a.created_at)));
+    setPhoto(current => current?.id === item.id ? item : current);
+  }
+
+  function dropped(item, prompt, colorOnly = false, finished = false) {
+    updateEntry(item);
+    if (!prompt) { if (finished) updateAccent(); return; }
+    updateAccent();
+    const preference = account.journal?.after_photo || 'ask';
+    if (preference === 'editor' && !colorOnly) navigate('/palette/' + item.id + '/edit');
+    else if (preference !== 'save') setSheet({ item, undo: true });
+  }
+
+  async function say(item, focus) {
+    setError('');
+    try {
+      const full = await api('/photos/' + item.id);
+      setSheet({ item: full, focus });
+    } catch (failure) { if (failure.status !== 401) setError(failure.message); }
+  }
+
+  async function undoDrop(id) {
+    await api('/photos/' + id, { method: 'DELETE' });
+    setPhotos(items => items.filter(item => item.id !== id));
+    setSheet(null);
+    setNotice('Drop undone.');
     updateAccent();
   }
 
@@ -192,7 +231,7 @@ export function App({ Auth }) {
 
   const seed = route.params.has('photo') ? { kind: 'photo', id: route.params.get('photo') }
     : route.params.has('mood') ? { kind: 'mood', id: route.params.get('mood') } : null;
-  return <div className={'app-shell' + (landing ? ' landing' : '')} data-theme={theme}
+  return <div className={'app-shell' + (landing ? ' landing' : '') + (hidden ? ' journal-hidden' : '')} data-theme={theme}
     style={{ '--accent': account?.accent?.hex || '#B03020', '--landing-tint': tint }}>
     <a className="skip-link" href="#main-content" onClick={event => {
       event.preventDefault();
@@ -204,9 +243,9 @@ export function App({ Auth }) {
         {account ? <>
           <IconButton icon="journal" label="Journal" text aria-current={view === 'journal' ? 'page' : undefined} onClick={() => navigate('/journal')} />
           <IconButton icon="boards" label="Collections" text aria-current={view === 'collections' ? 'page' : undefined} onClick={() => navigate('/collections')} />
-          <IconButton icon="graph" label="Color graph" text aria-current={view === 'graph' ? 'page' : undefined} onClick={() => explore(null)} />
           <IconButton icon="user" label="Profile" text aria-current={view === 'profile' ? 'page' : undefined} onClick={() => navigate('/profile')} />
           <IconButton icon="plus" className="primary" label="New palette" text aria-current={view === 'new' ? 'page' : undefined} onClick={() => navigate('/new')} />
+          <IconButton icon="lock" label="Hide journal" onClick={() => setHidden(true)} />
         </> : account === null && <>
           <IconButton icon="login" label="Log in" text onClick={() => navigate('/login')} />
           <IconButton icon="addUser" label="Sign up" text className="primary" onClick={() => navigate('/signup')} />
@@ -230,7 +269,9 @@ export function App({ Auth }) {
             setMode={mode => navigate(mode === 'welcome' ? '/' : '/' + mode)} signedIn={signedIn} />) : <>
           {view === 'journal' && <Journal photos={photos} selected={route.params.get('feeling')}
             choose={feeling => navigate(feeling === null ? '/journal' : '/journal?' + new URLSearchParams({ feeling }))}
-            open={openPhoto} explore={explore} timeline={() => navigate('/timeline')} />}
+            open={openPhoto} explore={explore} timeline={() => navigate('/timeline')}
+            searchState={search} setSearchState={setSearch}
+            quick={<QuickDrop photos={photos} added={dropped} say={say} />} />}
           {view === 'timeline' && <Timeline photos={photos} open={openPhoto} />}
           {view === 'collections' && <Collections key={route.id || 'all'} collections={collections} photos={photos} selected={route.id || null}
             choose={id => navigate(id ? '/collections/' + id : '/collections')} open={openPhoto} save={saveCollection}
@@ -240,9 +281,11 @@ export function App({ Auth }) {
           {view === 'profile' && <Profile account={account} update={setAccount} signedOut={signedOut} />}
           {(view === 'new' || (view === 'edit' && activePhoto)) && <Editor key={route.path} photo={activePhoto}
             collections={collections} addCollection={saveCollection} suggestions={suggestions} done={saved}
-            onDirty={() => { dirty.current = true; }}
+            draftKey={account.email + ':' + (activePhoto?.id || 'new')}
+            onDirty={(value = true) => { dirty.current = value; }}
             cancel={() => back(view === 'edit' ? '/palette/' + route.id : '/journal')} />}
           {view === 'detail' && activePhoto && <Detail key={route.id} photo={activePhoto} collections={collections}
+            say={focus => say(activePhoto, focus)} updated={updateEntry}
             back={() => back('/journal')} edit={() => navigate('/palette/' + route.id + '/edit')} removed={removed} explore={explore} />}
           {(view === 'detail' || view === 'edit') && !activePhoto && !error &&
             (route.id ? <p role="status">Opening palette…</p> : <h1>Palette not found</h1>)}
@@ -250,5 +293,13 @@ export function App({ Auth }) {
             && !publicViews.has(view) && <h1>Page not found</h1>}
         </>}
     </main>
+    {sheet && !hidden && <SaySheet key={sheet.item.id} entry={sheet.item} pinned={account?.journal?.pinned || []}
+      focus={sheet.focus} collections={collections} updated={updateEntry}
+      undo={sheet.undo ? undoDrop : null} dismiss={() => setSheet(null)}
+      more={() => navigate('/palette/' + sheet.item.id + '/edit')} />}
+    {hidden && <ConfirmDialog title="Journal hidden" description="Your journal is covered on this screen."
+      cancel={() => setHidden(false)}>
+      <button type="button" className="primary" data-dialog-focus onClick={() => setHidden(false)}>Show journal</button>
+    </ConfirmDialog>}
   </div>;
 }

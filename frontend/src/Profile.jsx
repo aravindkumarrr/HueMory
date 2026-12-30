@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from './api';
-import { ConfirmDialog } from './components';
+import { Checks, ConfirmDialog, SelectField } from './components';
 import { Icon, IconButton } from './icons';
 
 export function Profile({ account, update, signedOut }) {
@@ -14,6 +14,8 @@ export function Profile({ account, update, signedOut }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [afterPhoto, setAfterPhoto] = useState(account.journal?.after_photo || 'ask');
+  const [pinned, setPinned] = useState(account.journal?.pinned || []);
 
   async function run(task) {
     setBusy(true);
@@ -42,6 +44,29 @@ export function Profile({ account, update, signedOut }) {
         })} />
       </div>
     </div>
+    <section className="profile-section">
+      <div className="panel-heading"><h2>Quick Drop settings</h2></div>
+      <form className="form-fields" onSubmit={event => {
+        event.preventDefault();
+        run(async () => {
+          const result = await api('/profile/journal', { method: 'PATCH', data: { after_photo: afterPhoto, pinned } });
+          update(result);
+          setMessage('Quick Drop settings saved.');
+        });
+      }}>
+        <SelectField label="After a photo" value={afterPhoto} onChange={event => setAfterPhoto(event.target.value)}>
+          <option value="save">Just save</option>
+          <option value="ask">Ask how I felt</option>
+          <option value="editor">Open full editor</option>
+        </SelectField>
+        <Checks legend="Pin fields to the after-save sheet" values={[
+          { value: 'tags', label: 'Tags' }, { value: 'collections', label: 'Collections' },
+          { value: 'title', label: 'Title' }, { value: 'category', label: 'Category' },
+          { value: 'caught', label: 'What caught your eye' },
+        ]} selected={pinned} onChange={setPinned} />
+        <button className="primary" type="submit" disabled={busy}>Save Quick Drop settings</button>
+      </form>
+    </section>
     <div className="profile-grid">
     <section className="profile-section">
       <div className="panel-heading"><h2>Account</h2>

@@ -16,7 +16,7 @@ export function Timeline({ photos, open }) {
   const [selected, setSelected] = useState(null);
   const days = new Map();
   for (const photo of photos) {
-    const day = dayKey(new Date(photo.created_at));
+    const day = dayKey(new Date(photo.entry_at || photo.created_at));
     if (!days.has(day)) days.set(day, []);
     days.get(day).push(photo);
   }
@@ -24,7 +24,7 @@ export function Timeline({ photos, open }) {
   const lastYear = today.getFullYear() - 1;
   const sameMonthLastYear = new Date(lastYear, today.getMonth() + 1, 0).getDate();
   const anniversary = new Date(lastYear, today.getMonth(), Math.min(today.getDate(), sameMonthLastYear));
-  const memories = days.get(dayKey(anniversary)) || [];
+  const memories = (days.get(dayKey(anniversary)) || []).filter(photo => !photo.private_memory);
   const selectedPhotos = selected ? days.get(dayKey(selected)) || [] : [];
 
   function move(delta) {
@@ -57,9 +57,9 @@ export function Timeline({ photos, open }) {
       })}
     </div>
     {selected && <section className="timeline-entries"><h2>{fullDate.format(selected)}</h2><PhotoGrid items={selectedPhotos} open={open} /></section>}
-    <section className="timeline-entries">
+    {memories.length > 0 && <section className="timeline-entries">
       <h2>A year ago today</h2>
-      {memories.length ? <PhotoGrid items={memories} open={open} /> : <p>No palettes saved on {fullDate.format(anniversary)}.</p>}
-    </section>
+      <PhotoGrid items={memories} open={open} />
+    </section>}
   </section>;
 }
