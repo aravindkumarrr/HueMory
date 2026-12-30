@@ -1,0 +1,344 @@
+[
+  {
+    "title": "Late light on the sill",
+    "alt": "An olive vase and eucalyptus on a sunlit terracotta sill",
+    "feelings": [
+      "Calm",
+      "Cozy"
+    ],
+    "src": "/late-light.jpg",
+    "row": null,
+    "colors": [
+      {
+        "hex": "#D5B999",
+        "share": 0.4669333333333333
+      },
+      {
+        "hex": "#2F270F",
+        "share": 0.28444444444444444
+      },
+      {
+        "hex": "#A78D6B",
+        "share": 0.15786666666666666
+      },
+      {
+        "hex": "#645C2C",
+        "share": 0.09075555555555556
+      }
+    ],
+    "tint": "#D5B999"
+  },
+  {
+    "title": "Grass in a clay pitcher",
+    "alt": "Wild grass and a clay pitcher in soft sunlight",
+    "feelings": [
+      "Warm",
+      "Grounded"
+    ],
+    "src": "/sample-studies-1.webp",
+    "row": 0,
+    "colors": [
+      {
+        "hex": "#9F7E55",
+        "share": 0.4673777777777778
+      },
+      {
+        "hex": "#5F431F",
+        "share": 0.2752
+      },
+      {
+        "hex": "#CEAD86",
+        "share": 0.17333333333333334
+      },
+      {
+        "hex": "#705F2B",
+        "share": 0.040355555555555554
+      },
+      {
+        "hex": "#45270A",
+        "share": 0.04373333333333333
+      }
+    ],
+    "tint": "#9F7E55"
+  },
+  {
+    "title": "Olive shade",
+    "alt": "Olive branches casting shadows over weathered stone steps",
+    "feelings": [
+      "Quiet",
+      "Nostalgic"
+    ],
+    "src": "/sample-studies-1.webp",
+    "row": 1,
+    "colors": [
+      {
+        "hex": "#2D2C1E",
+        "share": 0.5196444444444445
+      },
+      {
+        "hex": "#5A4E35",
+        "share": 0.28924444444444447
+      },
+      {
+        "hex": "#7F6C50",
+        "share": 0.11706666666666667
+      },
+      {
+        "hex": "#B09A81",
+        "share": 0.05262222222222222
+      },
+      {
+        "hex": "#D8C4B0",
+        "share": 0.02142222222222222
+      }
+    ],
+    "tint": "#2D2C1E"
+  },
+  {
+    "title": "Linen and green glaze",
+    "alt": "A pale linen curtain beside a dark green ceramic bowl",
+    "feelings": [
+      "Fresh",
+      "Calm"
+    ],
+    "src": "/sample-studies-1.webp",
+    "row": 2,
+    "colors": [
+      {
+        "hex": "#5A5539",
+        "share": 0.3453333333333333
+      },
+      {
+        "hex": "#A8957A",
+        "share": 0.23422222222222222
+      },
+      {
+        "hex": "#8D7A5B",
+        "share": 0.07946666666666667
+      },
+      {
+        "hex": "#D3C6B8",
+        "share": 0.19164444444444445
+      },
+      {
+        "hex": "#252713",
+        "share": 0.0672
+      },
+      {
+        "hex": "#0D1106",
+        "share": 0.08213333333333334
+      }
+    ],
+    "tint": "#5A5539"
+  },
+  {
+    "title": "Salt air",
+    "alt": "A blue coastal window and a gauze curtain overlooking the sea",
+    "feelings": [
+      "Fresh",
+      "Reflective"
+    ],
+    "src": "/sample-studies-2.webp",
+    "row": 0,
+    "colors": [
+      {
+        "hex": "#151A1E",
+        "share": 0.42533333333333334
+      },
+      {
+        "hex": "#C3D6ED",
+        "share": 0.0952
+      },
+      {
+        "hex": "#86A2C2",
+        "share": 0.07457777777777778
+      },
+      {
+        "hex": "#6A6D74",
+        "share": 0.10337777777777778
+      },
+      {
+        "hex": "#465465",
+        "share": 0.1360888888888889
+      },
+      {
+        "hex": "#8A8B91",
+        "share": 0.16542222222222222
+      }
+    ],
+    "tint": "#151A1E"
+  },
+  {
+    "title": "Indigo in morning light",
+    "alt": "An indigo tumbler on a cool stone surface",
+    "feelings": [
+      "Moody",
+      "Elegant"
+    ],
+    "src": "/sample-studies-2.webp",
+    "row": 1,
+    "colors": [
+      {
+        "hex": "#454D5D",
+        "share": 0.5538666666666666
+      },
+      {
+        "hex": "#727279",
+        "share": 0.13857777777777777
+      },
+      {
+        "hex": "#333E61",
+        "share": 0.06693333333333333
+      },
+      {
+        "hex": "#141F43",
+        "share": 0.07413333333333333
+      },
+      {
+        "hex": "#8D888A",
+        "share": 0.11671111111111111
+      },
+      {
+        "hex": "#B3A8A4",
+        "share": 0.049777777777777775
+      }
+    ],
+    "tint": "#454D5D"
+  },
+  {
+    "title": "A shadow at dusk",
+    "alt": "A dried violet bloom against lavender plaster",
+    "feelings": [
+      "Dreamy",
+      "Moody"
+    ],
+    "src": "/sample-studies-2.webp",
+    "row": 2,
+    "colors": [
+      {
+        "hex": "#7F6C86",
+        "share": 0.29217777777777776
+      },
+      {
+        "hex": "#4F4867",
+        "share": 0.264
+      },
+      {
+        "hex": "#A28497",
+        "share": 0.33857777777777776
+      },
+      {
+        "hex": "#C6A0A9",
+        "share": 0.09146666666666667
+      },
+      {
+        "hex": "#654345",
+        "share": 0.013777777777777778
+      }
+    ],
+    "tint": "#A28497"
+  },
+  {
+    "title": "Ochre on paper",
+    "alt": "Layers of handmade ochre paper in a diagonal beam of sun",
+    "feelings": [
+      "Warm",
+      "Playful"
+    ],
+    "src": "/sample-studies-3.webp",
+    "row": 0,
+    "colors": [
+      {
+        "hex": "#CA8E34",
+        "share": 0.30417777777777777
+      },
+      {
+        "hex": "#DDC6A6",
+        "share": 0.3191111111111111
+      },
+      {
+        "hex": "#AC7328",
+        "share": 0.11502222222222222
+      },
+      {
+        "hex": "#61380F",
+        "share": 0.1232
+      },
+      {
+        "hex": "#7C5630",
+        "share": 0.13848888888888888
+      }
+    ],
+    "tint": "#DDC6A6"
+  },
+  {
+    "title": "Rose on stone",
+    "alt": "A faded rose bowl on a textured pink stone ledge",
+    "feelings": [
+      "Soft",
+      "Elegant"
+    ],
+    "src": "/sample-studies-3.webp",
+    "row": 1,
+    "colors": [
+      {
+        "hex": "#AB7868",
+        "share": 0.5763555555555555
+      },
+      {
+        "hex": "#925D4B",
+        "share": 0.08746666666666666
+      },
+      {
+        "hex": "#4D2517",
+        "share": 0.12817777777777778
+      },
+      {
+        "hex": "#D1A898",
+        "share": 0.08204444444444445
+      },
+      {
+        "hex": "#743B27",
+        "share": 0.12595555555555554
+      }
+    ],
+    "tint": "#AB7868"
+  },
+  {
+    "title": "Persimmon season",
+    "alt": "Rust-colored persimmons on weathered dark wood",
+    "feelings": [
+      "Cozy",
+      "Nostalgic"
+    ],
+    "src": "/sample-studies-3.webp",
+    "row": 2,
+    "colors": [
+      {
+        "hex": "#8A6F58",
+        "share": 0.46373333333333333
+      },
+      {
+        "hex": "#362217",
+        "share": 0.34373333333333334
+      },
+      {
+        "hex": "#D75F19",
+        "share": 0.06257777777777777
+      },
+      {
+        "hex": "#A83D15",
+        "share": 0.0392
+      },
+      {
+        "hex": "#742711",
+        "share": 0.04755555555555555
+      },
+      {
+        "hex": "#3E1004",
+        "share": 0.0432
+      }
+    ],
+    "tint": "#8A6F58"
+  }
+]

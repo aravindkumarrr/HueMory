@@ -1,0 +1,139 @@
+import { useState } from 'react';
+import { api } from './api';
+import { ConfirmDialog } from './components';
+import { Icon, IconButton } from './icons';
+
+export function Profile({ account, update, signedOut }) {
+  const [edit, setEdit] = useState(false);
+  const [remove, setRemove] = useState(false);
+  const [email, setEmail] = useState(account.email);
+  const [name, setName] = useState(account.name);
+  const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [changePassword, setChangePassword] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function run(task) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try { await task(); } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+  }
+
+  function startEdit() {
+    setEmail(account.email);
+    setName(account.name);
+    setPassword('');
+    setNewPassword('');
+    setChangePassword(false);
+    setRemove(false);
+    setEdit(true);
+  }
+
+  const needsPassword = account.email !== email.trim().toLowerCase() || changePassword;
+  return <section className="profile">
+    <div className="title-row"><h1>Profile</h1>
+      <div className="heading-actions">
+        <IconButton icon="logout" text label="Log out" disabled={busy} onClick={() => run(async () => {
+          await api('/logout', { method: 'POST' });
+          signedOut();
+        })} />
+      </div>
+    </div>
+    <div className="profile-grid">
+    <section className="profile-section">
+      <div className="panel-heading"><h2>Account</h2>
+        {!edit && <IconButton icon="edit" text label="Edit profile" onClick={startEdit} disabled={busy} />}
+      </div>
+      {edit ? <form className="form-fields" onSubmit={event => {
+        event.preventDefault();
+        run(async () => {
+          update(await api('/profile', { method: 'PATCH', data: {
+            email, name, current_password: password, new_password: changePassword ? newPassword : null,
+          } }));
+          setEdit(false);
+          setPassword('');
+          setNewPassword('');
+          setMessage('Profile saved.');
+        });
+      }}>
+        <label>Name <small className="optional">Optional</small><input autoFocus value={name} maxLength={80} autoComplete="name"
+          onChange={event => setName(event.target.value)} /></label>
+        <label>Email<input type="email" value={email} required maxLength={254} autoComplete="email"
+          onChange={event => setEmail(event.target.value)} /></label>
+        <button type="button" className="link left-align" onClick={() => setChangePassword(!changePassword)}>
+          {changePassword ? 'Keep current password' : 'Change password'}</button>
+        {needsPassword && <label>Current password<input type="password" required value={password} autoComplete="current-password"
+          maxLength={128} onChange={event => setPassword(event.target.value)} /></label>}
+        {changePassword && <label>New password<input type="password" required value={newPassword} minLength={12}
+          maxLength={128} autoComplete="new-password" onChange={event => setNewPassword(event.target.value)} /></label>}
+        <div className="actions"><button type="submit" className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button>
+          <button className="link" type="button" disabled={busy} onClick={() => { setEdit(false); setPassword(''); }}>Cancel</button>
+        </div>
+      </form> : <dl>
+        {account.name && <div><dt>Name</dt><dd>{account.name}</dd></div>}
+        <div><dt>Email</dt><dd>{account.email}</dd></div>
+      </dl>}
+    </section>
+    <section className="profile-section">
+      <div className="panel-heading"><h2>Personal accent</h2></div>
+      <div className="accent-preview" aria-hidden="true" />
+      <div className="accent-row">
+        <code>{account.accent.hex}</code> <small>· {account.accent.locked ? 'Locked' : 'Automatic'}</small>
+      </div>
+      <p className="muted">The automatic accent starts adapting after five palettes.</p>
+        <div className="actions accent-actions">
+          <IconButton icon="lock" text label="Lock current accent" disabled={busy || account.accent.locked}
+            onClick={() => run(async () => update(await api('/profile/accent', { method: 'PATCH', data: { action: 'lock' } })))} />
+          <IconButton icon="reset" text label="Reset to automatic accent" disabled={busy}
+            onClick={() => run(async () => update(await api('/profile/accent', { method: 'PATCH', data: { action: 'reset' } })))} />
+        </div>
+    </section>
+    </div>
+    <section className="profile-danger">
+      <div className="title-row"><h2>Journal backup</h2>
+        <IconButton icon="download" text label="Download journal backup" disabled={busy} onClick={() => run(async () => {
+          await api('/me');
+          const link = document.createElement('a');
+          link.href = '/api/journal/export';
+          link.download = 'huemory-journal.zip';
+          link.click();
+        })} />
+      </div>
+      <p>Export your photos, palette details, and collections as a ZIP archive.</p>
+    </section>
+    <section className="profile-danger">
+      <div className="title-row"><h2>Account deletion</h2>
+        <IconButton icon="trash" text label="Delete account" disabled={busy} onClick={() => {
+          setPassword('');
+          setEdit(false);
+          setError('');
+          setRemove(true);
+        }} />
+      </div>
+      {remove && <ConfirmDialog title="Delete your account?"
+        description="Deleting your account permanently removes your palettes, photos, and collections."
+        busy={busy} cancel={() => { setRemove(false); setPassword(''); setError(''); }}>
+      <form className="form-fields" onSubmit={event => {
+        event.preventDefault();
+        run(async () => {
+          await api('/profile', { method: 'DELETE', data: { current_password: password } });
+          signedOut();
+        });
+      }}>
+        <label>Confirm with your current password<input type="password" autoComplete="current-password"
+          required maxLength={128} value={password} onChange={event => setPassword(event.target.value)} /></label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button data-dialog-focus className="secondary" type="button" disabled={busy}
+            onClick={() => { setRemove(false); setPassword(''); setError(''); }}>Cancel</button>
+          <button className="destructive" type="submit" disabled={busy}>{busy ? 'Deleting…' : 'Delete my account'}</button>
+        </div>
+      </form></ConfirmDialog>}
+    </section>
+    {error && !remove && <p className="error" role="alert">{error}</p>}
+    <p className={message ? 'status' : 'sr-only'} role="status">{message}</p>
+  </section>;
+}
