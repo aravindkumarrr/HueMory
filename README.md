@@ -39,7 +39,7 @@ Open **Timeline** from the header for the monthly color calendar and On This Day
 
 ### Password recovery
 
-For email recovery, configure `HUEMORY_PUBLIC_URL` with the public HTTPS origin, along with `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, and the optional `SMTP_USERNAME` and `SMTP_PASSWORD`. The mail server must support STARTTLS. The same settings work with Compose or when set in the environment before starting the app. Use the exact origin from which you open HueMory. For local SMTP testing, HTTP on a loopback origin is also supported.
+For email recovery, set `HUEMORY_PUBLIC_URL` to the exact public HTTPS origin. Render supplies its `onrender.com` origin automatically. Set `BREVO_API_KEY` and `BREVO_FROM` to send over Brevo's HTTPS API. To use SMTP, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, and, if required, `SMTP_USERNAME` and `SMTP_PASSWORD`. The server must support STARTTLS. Brevo also offers `smtp-relay.brevo.com:2525` with a Brevo SMTP login and SMTP key. HTTP on a loopback origin is supported for local testing. [Brevo SMTP ports](https://help.brevo.com/hc/en-us/articles/10905415650322-Which-SMTP-port-should-I-use-Port-587-465-or-2525)
 
 For a local journal without SMTP, run the following from the repository. The operator command prompts for the new password and signs out all sessions for that account.
 
@@ -73,6 +73,31 @@ Run one of these commands against your configured database. Rebuilding recalcula
 ```
 
 Tests cover extraction, area shares, metadata removal, two-account isolation, session revocation, collection and profile management, color group rebuilds, graph ranking, and automatic accent contrast and switching.
+
+## Deploy for free on Render Singapore
+
+The [Render Blueprint](render.yaml) builds the root Dockerfile and serves React and FastAPI on one HTTPS origin. It uses one Free web service in Singapore and checks `/api/health`. PostgreSQL and photo files live in Neon so they persist through Render restarts and deploys.
+
+1. In the [Neon Console](https://console.neon.tech/), create a dedicated **Free** project in **AWS Asia Pacific (Singapore)**. Use its production branch for both PostgreSQL and Object Storage. Under **Connect**, copy the direct PostgreSQL connection string for the database owner. HueMory initializes its schema on startup. Keep the TLS parameters in the copied URL. [Neon connection guide](https://neon.com/docs/guides/sqlalchemy)
+2. In that branch's Object Storage settings, create a **private** bucket named `huemory-photos`. Copy the branch S3 endpoint and create a credential with `storage:read` and `storage:write` on that branch. Copy its access key ID and S3 secret access key. HueMory fetches images server-side after checking journal access. [Neon Object Storage setup](https://neon.com/docs/storage/get-started)
+3. In [Brevo](https://app.brevo.com/), create and verify a sender named **HueMory** using an email address you control. Create an API key with write access to **Transactional email**. The Free plan includes 300 emails per day. Render Free uses the HTTPS API on port 443. [Brevo sender setup](https://help.brevo.com/hc/en-us/articles/208836149-Create-a-new-sender-From-name-and-From-email) · [Brevo key permissions](https://help.brevo.com/hc/en-us/articles/40158277171474-About-API-key-permissions) · [Render outbound connections](https://render.com/docs/outbound-connections)
+4. Commit and push the deployment files to GitHub. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint**, connect `aravindkumarrr/HueMory` on `main`, and confirm the preview shows a **Free** Docker web service in **Singapore**. Enter these values when prompted, then deploy.
+
+   | Render variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | Full direct connection string copied from Neon |
+   | `S3_BUCKET` | `huemory-photos` |
+   | `S3_ENDPOINT_URL` | Neon's branch S3 endpoint, without a bucket or object path |
+   | `AWS_ACCESS_KEY_ID` | Neon Object Storage access key ID |
+   | `AWS_SECRET_ACCESS_KEY` | Neon Object Storage secret access key |
+   | `BREVO_API_KEY` | Brevo Transactional email API key |
+   | `BREVO_FROM` | Email address of your verified Brevo sender |
+
+   The Blueprint sets the port, secure cookies and S3 region. Store credentials in Render's environment settings. For a custom domain, set `HUEMORY_PUBLIC_URL` to its HTTPS origin so recovery links point there.
+
+5. Verify the deployed `/api/health` returns `{"status":"ok"}`. Create a test account and upload a sample photo. Open its thumbnail and full image, then confirm the same image URL requires sign-in in a private window. Request a password reset and follow the link. Confirm the entry survives a redeploy. If you want to bring an existing journal to the hosted account, export and restore it through **Profile**.
+
+For a portfolio, link the verified `onrender.com` URL and the GitHub repository on your résumé. The landing page shows sample palettes before sign-in. Render Free sleeps after 15 minutes idle and may take about a minute to wake. Keep the Render workspace on Hobby with Free compute and no payment method to avoid overage charges. Neon Free includes 1 GB of PostgreSQL and 5 GB of object storage per project, with 5 GB of monthly transfer shared by database and storage. [Render Free limits](https://render.com/docs/free) · [Neon Free limits](https://neon.com/docs/introduction/plans)
 
 ## Deploy with Docker Compose
 

@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from PIL import Image
 from skimage.color import deltaE_ciede2000
 from sqlalchemy import case, create_engine, delete, event, func, or_, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, raiseload, selectinload
 from starlette.background import BackgroundTask
@@ -464,7 +465,9 @@ def forget_due(db, user_id=None):
 def create_app(*, database_url=None, data_dir=None, photo_storage=None, secure_cookies=None, reset_sender=None):
     directory = Path(data_dir or os.environ.get("HUEMORY_DATA_DIR", ".data")).resolve()
     directory.mkdir(parents=True, exist_ok=True)
-    database_url = database_url or os.environ.get("DATABASE_URL", f"sqlite:///{directory / 'huemory.sqlite3'}")
+    database_url = make_url(database_url or os.environ.get("DATABASE_URL", f"sqlite:///{directory / 'huemory.sqlite3'}"))
+    if database_url.drivername in {"postgres", "postgresql"}:
+        database_url = database_url.set(drivername="postgresql+psycopg")
     engine = create_engine(database_url, pool_pre_ping=True)
     if engine.dialect.name == "sqlite":
         @event.listens_for(engine, "connect")

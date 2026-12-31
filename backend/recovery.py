@@ -1,13 +1,16 @@
 import argparse
 import getpass
 import hashlib
+import json
 import logging
 import os
 import secrets
 import smtplib
+import ssl
 import time
 from email.message import EmailMessage
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -16,6 +19,8 @@ from .db import LoginSession, PasswordReset, User
 from .groups import lock_user
 
 RESET_SECONDS = 30 * 60
+RESET_SUBJECT = "Reset your HueMory password"
+BREVO_EMAIL_URL = "https://api.brevo.com/v3/smtp/email"
 log = logging.getLogger(__name__)
 
 
@@ -24,30 +29,50 @@ def digest(token):
 
 
 def email_sender():
-    host = os.environ.get("SMTP_HOST")
-    sender = os.environ.get("SMTP_FROM")
-    origin = os.environ.get("HUEMORY_PUBLIC_URL", "").rstrip("/")
+    origin = (os.environ.get("HUEMORY_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL", "")).rstrip("/")
     address = urlparse(origin)
     trusted = address.scheme == "https" or (
         address.scheme == "http" and address.hostname in {"localhost", "127.0.0.1", "::1"}
     )
-    if not host or not sender or not trusted or not address.hostname or address.path or address.query or address.fragment:
+    if not trusted or not address.hostname or address.path or address.query or address.fragment:
         return None
 
-    def send(recipient, token):
+    def reset_text(token):
+        return (f"Open this link within 30 minutes to reset your password.\n\n"
+                f"{origin}/#/reset-password?token={token}\n\n"
+                "You can ignore this email if you did not request a reset.")
+
+    api_key = os.environ.get("BREVO_API_KEY")
+    brevo_from = os.environ.get("BREVO_FROM")
+    if api_key and brevo_from:
+        def send_brevo(recipient, token):
+            request = Request(BREVO_EMAIL_URL, data=json.dumps({
+                "sender": {"name": "HueMory", "email": brevo_from},
+                "to": [{"email": recipient}],
+                "subject": RESET_SUBJECT,
+                "textContent": reset_text(token),
+            }).encode("utf-8"), headers={"api-key": api_key, "Content-Type": "application/json"})
+            with urlopen(request, timeout=10):
+                pass
+        return send_brevo
+
+    host = os.environ.get("SMTP_HOST")
+    sender = os.environ.get("SMTP_FROM")
+    if not host or not sender:
+        return None
+
+    def send_smtp(recipient, token):
         message = EmailMessage()
         message["From"] = sender
         message["To"] = recipient
-        message["Subject"] = "Reset your HueMory password"
-        message.set_content(f"Open this link within 30 minutes to reset your password.\n\n"
-                            f"{origin}/#/reset-password?token={token}\n\n"
-                            "You can ignore this email if you did not request a reset.")
+        message["Subject"] = RESET_SUBJECT
+        message.set_content(reset_text(token))
         with smtplib.SMTP(host, int(os.environ.get("SMTP_PORT", "587")), timeout=10) as smtp:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
             if username := os.environ.get("SMTP_USERNAME"):
                 smtp.login(username, os.environ.get("SMTP_PASSWORD", ""))
             smtp.send_message(message)
-    return send
+    return send_smtp
 
 
 def request_reset(engine, email, send):
@@ -72,7 +97,7 @@ def request_reset(engine, email, send):
             db.commit()
         send(email, token)
     except Exception:
-        # SMTP errors can include private addresses and must not expose reset tokens.
+        # Provider errors can contain private addresses or reset tokens.
         log.warning("Could not deliver a password reset email.")
 
 

@@ -2,6 +2,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 
@@ -35,7 +36,8 @@ class LocalPhotos:
 class BucketPhotos:
     def __init__(self, bucket, endpoint):
         self.bucket = bucket
-        self.client = boto3.client("s3", endpoint_url=endpoint)
+        config = Config(signature_version="s3v4", s3={"addressing_style": "path"}) if endpoint else None
+        self.client = boto3.client("s3", endpoint_url=endpoint, config=config)
 
     def put(self, key, data):
         self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType="image/jpeg")
